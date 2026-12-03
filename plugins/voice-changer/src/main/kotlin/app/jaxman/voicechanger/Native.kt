@@ -1,11 +1,31 @@
 package app.jaxman.voicechanger
 
-/** Bridge to libvoicechanger.so (OpenSL ES mic hook). */
+/** Bridge to libvoicechanger.so (OpenSL ES mic hook and voice effects). */
 object Native {
-    /** Loads the library. Called here so it binds to the plugin's class loader. */
-    fun load(path: String) = System.load(path)
+    @Volatile var loaded = false
+        private set
+    @Volatile var installResult = "not loaded"
+        private set
+
+    /** Loads the library here so it binds to the plugin's class loader, then installs the hook. */
+    fun loadAndInstall(path: String): String {
+        installResult = runCatching {
+            System.load(path)
+            loaded = true
+            install()
+        }.getOrElse { "load failed: $it" }
+        return installResult
+    }
+
+    fun setEffectSafe(effect: Int) {
+        if (loaded) runCatching { setEffect(effect) }
+    }
+
+    fun statusSafe(): String =
+        if (loaded) runCatching { status() }.getOrElse { "status failed: $it" } else installResult
 
     @JvmStatic external fun install(): String
     @JvmStatic external fun status(): String
+    @JvmStatic external fun recorders(): Int
     @JvmStatic external fun setEffect(effect: Int)
 }

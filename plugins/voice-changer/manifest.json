@@ -2,9 +2,9 @@
 	"format": 1,
 	"id": "jaxman.voicechanger",
 	"name": "Voice Changer",
-	"description": "Changes your mic in voice calls. Test build: native OpenSL mic hook with robot effect.",
+	"description": "Changes your mic in voice calls. Voice dial in calls: Off, Girl, Deep, Robot, Baby, Mommy, BAD.",
 	"author": "jaxman1306 (https://github.com/jaxman1306)",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"dependencies": {
 		"valenced.api": { "version": ">=1 <2" },
 		"discord": { "version": "*" }

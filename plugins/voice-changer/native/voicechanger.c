@@ -23,6 +23,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "dsp.h"
+
 #define TAG "VoiceChangerNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
@@ -41,7 +43,7 @@ typedef struct {
     const void *buffers[MAX_QUEUED];
     SLuint32 sizes[MAX_QUEUED];
     int head, count;
-    double phase;
+    Voice voice;
     int used;
 } Recorder;
 
@@ -51,7 +53,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int g_created = 0;
 static atomic_int g_queues = 0;
 static atomic_long g_buffers = 0;
-static atomic_int g_effect = 1; // 0 = off, 1 = robot test
+static atomic_int g_effect = VC_OFF;
 static char g_format[96] = "none";
 static char g_installError[160] = "";
 static int g_installed = 0;
@@ -87,33 +89,27 @@ static Recorder *find_by_queue(SLAndroidSimpleBufferQueueItf q) {
 
 // ---------------------------------------------------------------- effect
 
-static inline float clampf(float x) { return x > 1.f ? 1.f : (x < -1.f ? -1.f : x); }
-
 static void process(Recorder *r, void *buf, SLuint32 size) {
     int effect = atomic_load(&g_effect);
-    if (effect == 0 || buf == NULL || size == 0) return;
+    if (buf == NULL || size == 0) return;
+    if (effect != r->voice.effect || r->voice.rate != (r->rate > 0 ? r->rate : 48000))
+        voice_setup(&r->voice, effect, r->rate);
+    if (effect == VC_OFF) return;
     int ch = r->channels > 0 ? r->channels : 1;
-    double rate = r->rate > 0 ? r->rate : 48000;
-    double step = 2.0 * M_PI * 70.0 / rate;
-    double phase = r->phase;
 
     if (r->isFloat && r->bits == 32) {
         float *s = (float *)buf;
         SLuint32 n = size / 4;
-        for (SLuint32 i = 0; i < n; i++) {
-            s[i] = clampf(s[i] * (float)sin(phase) * 1.4f);
-            if ((int)(i % ch) == ch - 1) { phase += step; if (phase > 2 * M_PI) phase -= 2 * M_PI; }
-        }
+        for (SLuint32 i = 0; i < n; i++) s[i] = voice_run(&r->voice, (int)(i % ch), s[i]);
     } else if (r->bits == 16) {
         int16_t *s = (int16_t *)buf;
         SLuint32 n = size / 2;
         for (SLuint32 i = 0; i < n; i++) {
-            float v = clampf((s[i] / 32768.f) * (float)sin(phase) * 1.4f);
+            float v = voice_run(&r->voice, (int)(i % ch), s[i] / 32768.f);
+            if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
             s[i] = (int16_t)(v * 32767.f);
-            if ((int)(i % ch) == ch - 1) { phase += step; if (phase > 2 * M_PI) phase -= 2 * M_PI; }
         }
     }
-    r->phase = phase;
 }
 
 // ---------------------------------------------------------------- buffer queue hooks
@@ -315,7 +311,13 @@ JNIEXPORT jstring JNICALL Java_app_jaxman_voicechanger_Native_status(JNIEnv *env
     return (*env)->NewStringUTF(env, out);
 }
 
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_recorders(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return atomic_load(&g_created);
+}
+
 JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setEffect(JNIEnv *env, jclass cls, jint effect) {
     (void)env; (void)cls;
+    if (effect < 0 || effect >= VC_COUNT) effect = VC_OFF;
     atomic_store(&g_effect, effect);
 }
