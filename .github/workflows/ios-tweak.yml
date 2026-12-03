@@ -1,0 +1,44 @@
+name: iOS tweak
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios-tweak/**', '.github/workflows/ios-tweak.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dpkg
+        run: brew install dpkg
+      - name: Build dylib and deb
+        run: ios-tweak/build.sh
+      - name: Publish to GitHub Pages (ios/)
+        run: |
+          set -e
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            rm -rf pages
+            git clone --depth 1 --branch gh-pages "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages
+            mkdir -p pages/ios
+            cp ios-tweak/build/VoiceChanger.dylib pages/ios/
+            cp ios-tweak/build/*.deb pages/ios/
+            cp ios-tweak/build/*.deb pages/ios/voicechanger-latest.deb
+            cd pages
+            git add ios
+            git commit -m "iOS tweak build ${GITHUB_SHA::7}" || { echo "nothing to publish"; exit 0; }
+            if git push; then exit 0; fi
+            cd ..
+            sleep $((attempt * 5))
+          done
+          exit 1

@@ -427,6 +427,66 @@ function PresetsSheet() {
 	)
 }
 
+// ------------------------------------------------------------------ iOS (test build)
+// On iPhone the voice engine is a separate tweak injected with Valenced. For now it only reports how
+// Discord reads the mic, plus an optional robot test, so we know the real hook will work.
+
+const isIOS = ReactNative.Platform?.OS === 'ios'
+
+function iosStatus(): string {
+	try {
+		const r: any = callNativeMethodSync('jaxman.voicechanger.iosStatus' as any, [] as any)
+		return typeof r === 'string' ? r : JSON.stringify(r)
+	} catch {
+		return ''
+	}
+}
+
+function IosSheet() {
+	const [status, setStatus] = React.useState(iosStatus)
+	const [robot, setRobot] = React.useState(false)
+	React.useEffect(() => {
+		const t = setInterval(() => setStatus(iosStatus()), 1000)
+		return () => clearInterval(t)
+	}, [])
+	if (!status) {
+		return Sheet(
+			'Voice changer (iOS test)',
+			'Voice engine tweak not found',
+			h(D.Text, { variant: 'text-md/normal' }, 'Inject voicechanger-latest.deb together with Valenced when you sideload Discord, then reopen Discord.'),
+		)
+	}
+	return Sheet(
+		'Voice changer (iOS test)',
+		'Join a call and talk for a few seconds',
+		h(D.Card, null, h(D.Text, { variant: 'text-sm/medium' }, status)),
+		h(
+			D.TableRowGroup,
+			null,
+			h(D.TableSwitchRow, {
+				label: 'Robot test',
+				subLabel: 'Ask someone in the call if you sound like a robot',
+				value: robot,
+				onValueChange: (on: boolean) => {
+					try {
+						callNativeMethodSync('jaxman.voicechanger.iosRobot' as any, [on] as any)
+					} catch {}
+					setRobot(on)
+					setStatus(iosStatus())
+				},
+			}),
+		),
+		h(D.Button, {
+			text: 'Copy report',
+			variant: 'secondary',
+			onPress: () => {
+				Clipboard.setString(iosStatus())
+				toast('Report copied')
+			},
+		}),
+	)
+}
+
 // ------------------------------------------------------------------ call bar button
 
 const HOOK_PATH = 'modules/voice_panel/native/controls/useControlsButtons.tsx'
@@ -436,7 +496,7 @@ const OUR_KEY = 'connected-voicechanger'
 const cleanups: Array<() => unknown> = []
 let soundboardExports: any
 
-const openMain = () => open(MainSheet, 'voice-changer')
+const openMain = () => open(isIOS ? IosSheet : MainSheet, 'voice-changer')
 
 /** Adds our button before "disconnect" and spreads the row evenly over the same width. */
 function addButton(list: any) {

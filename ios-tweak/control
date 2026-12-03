@@ -1,0 +1,9 @@
+Package: com.jaxman.voicechanger
+Name: Voice Changer (Valenced)
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Voice engine for the Valenced Voice Changer plugin. Test build.
+Maintainer: sugar-stained
+Author: sugar-stained
+Section: Tweaks
+Depends: firmware (>= 14.0)
