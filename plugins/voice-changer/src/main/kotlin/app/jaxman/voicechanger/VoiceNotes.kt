@@ -21,9 +21,10 @@ object VoiceNotes {
     private var lastOpenSl = 0
     private val main = Handler(Looper.getMainLooper())
 
+    // Which recorder voice messages use goes to the log only; all UI is Discord's own components.
     private fun report(kind: String, message: String) {
         if (VoicePanel.isInCall || !reported.add(kind)) return
-        VoicePanel.toast(message)
+        android.util.Log.i("VoiceChanger", message)
     }
 
     fun install(hooks: MutableList<XC_MethodHook.Unhook>) {
