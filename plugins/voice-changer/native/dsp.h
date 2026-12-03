@@ -2,6 +2,7 @@
 #pragma once
 #include <math.h>
 #include <string.h>
+#include "formant.h"
 
 #define PS_MAX 4096
 
@@ -10,7 +11,9 @@ typedef struct {
     float distortion; // 0..1
     float volume;     // 0..2
     int robot;        // 0/1
-    int flavor;       // 0 = none, 1 = Annoying Orange tone, 2 = monotone "Translate"
+    int flavor;       // 0 = none, 1 = Annoying Orange tone, 2 = monotone "Translate", 3 = princess
+    float formant;    // final resonance scale vs your real voice (1.18 = smaller throat). 0 = follow pitch
+    float breath;     // 0..1 airy breath layer
 } Params;
 
 #define FLAVOR_ORANGE 1
@@ -100,6 +103,10 @@ typedef struct {
     double phase;
     float held;       // sample-and-hold for the digital tone
     int holdCount;
+    Formant fm;
+    Biquad breathHp;
+    float breathEnv;
+    unsigned int seed;
 } Chan;
 
 typedef struct {
@@ -127,6 +134,8 @@ static void voice_configure(Voice *v, Params p, int rate) {
         for (int c = 0; c < 2; c++) {
             float win = (float)(rate * 0.030);
             v->ch[c].pitch.size = win > PS_MAX - 4 ? PS_MAX - 4 : win;
+            fm_reset(&v->ch[c].fm);
+            v->ch[c].seed = 12345u + (unsigned)c * 777u;
         }
     }
     v->p = p;
@@ -152,6 +161,8 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_shelf(&f[1], r, 3000, fminf(3.0f, p.pitch * 0.3f), 1);
         }
         if (p.distortion > 0.01f) bq_lowpass(&f[2], r, 9000 - p.distortion * 4000, 0.7);
+
+        bq_highpass(&v->ch[c].breathHp, r, 2500, 0.7);
 
         Biquad *t = v->ch[c].tone;
         for (int i = 0; i < 4; i++) t[i].on = 0;
@@ -224,7 +235,7 @@ static inline void voice_listen(Voice *v, float x) {
 }
 
 static inline int voice_active(const Params *p) {
-    return p->flavor != 0 || fabsf(p->pitch) > 0.05f || p->robot || p->distortion > 0.005f || fabsf(p->volume - 1.0f) > 0.01f;
+    return p->flavor != 0 || p->formant > 0.01f || p->breath > 0.005f || fabsf(p->pitch) > 0.05f || p->robot || p->distortion > 0.005f || fabsf(p->volume - 1.0f) > 0.01f;
 }
 
 static inline float voice_run(Voice *v, int c, float x) {
@@ -232,7 +243,21 @@ static inline float voice_run(Voice *v, int c, float x) {
     float y = x;
 
     if (fabsf(v->p.pitch) > 0.05f || v->p.flavor == FLAVOR_TRANSLATE) y = ps_run(&ch->pitch, y, v->ratio);
+    if (v->p.formant > 0.01f) {
+        // The pitch shifter already scaled the resonances by `ratio`; correct to the target.
+        float warp = v->p.formant / v->ratio;
+        if (warp < 0.5f) warp = 0.5f; else if (warp > 2.0f) warp = 2.0f;
+        y = fm_run(&ch->fm, y, warp);
+    }
     for (int i = 0; i < 4; i++) y = bq_run(&ch->tone[i], y);
+    if (v->p.breath > 0.005f) {
+        // Airy noise that follows the loudness of the voice.
+        float a = fabsf(y);
+        ch->breathEnv += (a > ch->breathEnv ? 0.02f : 0.002f) * (a - ch->breathEnv);
+        ch->seed = ch->seed * 1664525u + 1013904223u;
+        float noise = ((float)(ch->seed >> 9) / 4194304.0f) - 1.0f;
+        y += bq_run(&ch->breathHp, noise) * ch->breathEnv * v->p.breath * 0.9f;
+    }
     if (v->p.flavor == FLAVOR_TRANSLATE) {
         // Hold each sample for 3 samples (48 kHz -> 16 kHz) for a slightly digital edge.
         if (ch->holdCount-- <= 0) { ch->held = y; ch->holdCount = 2; }

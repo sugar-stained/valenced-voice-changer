@@ -54,7 +54,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int g_created = 0;
 static atomic_int g_queues = 0;
 static atomic_long g_buffers = 0;
-static Params g_params = {0.f, 0.f, 1.f, 0, 0};
+static Params g_params = {0.f, 0.f, 1.f, 0, 0, 0.f, 0.f};
 static atomic_int g_version = 1;
 static char g_format[96] = "none";
 static char g_installError[160] = "";
@@ -337,7 +337,7 @@ JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_recorders(JNIEnv *env
 
 JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env, jclass cls, jfloat pitch,
                                                                       jfloat distortion, jfloat volume, jboolean robot,
-                                                                      jint flavor) {
+                                                                      jint flavor, jfloat formant, jfloat breath) {
     (void)env; (void)cls;
     Params p;
     p.pitch = pitch < -12 ? -12 : (pitch > 12 ? 12 : pitch);
@@ -345,6 +345,8 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
     p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_PRINCESS) ? flavor : 0;
+    p.formant = formant <= 0.01f ? 0.f : (formant < 0.5f ? 0.5f : (formant > 2.0f ? 2.0f : formant));
+    p.breath = breath < 0 ? 0 : (breath > 1 ? 1 : breath);
     pthread_mutex_lock(&g_lock);
     g_params = p;
     pthread_mutex_unlock(&g_lock);

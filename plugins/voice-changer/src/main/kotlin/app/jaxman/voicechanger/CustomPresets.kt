@@ -26,6 +26,7 @@ object CustomPresets {
                         o.optDouble("distortion", 0.0).toFloat(),
                         o.optDouble("volume", 1.0).toFloat(),
                         o.optBoolean("robot", false),
+                        o.optDouble("formantTweak", 0.0).toFloat(),
                     ),
                 )
             }.toMutableList()
@@ -42,7 +43,8 @@ object CustomPresets {
                     .put("pitchTweak", p.state.pitchTweak.toDouble())
                     .put("distortion", p.state.distortion.toDouble())
                     .put("volume", p.state.volume.toDouble())
-                    .put("robot", p.state.robot),
+                    .put("robot", p.state.robot)
+                    .put("formantTweak", p.state.formantTweak.toDouble()),
             )
         }
         ctx.getSharedPreferences(VoiceState.PREFS, 0).edit().putString(KEY, arr.toString()).apply()
@@ -50,5 +52,5 @@ object CustomPresets {
 
     fun same(a: VoiceState, b: VoiceState) =
         a.preset == b.preset && abs(a.pitchTweak - b.pitchTweak) < 0.01f && abs(a.distortion - b.distortion) < 0.005f &&
-            abs(a.volume - b.volume) < 0.005f && a.robot == b.robot
+            abs(a.volume - b.volume) < 0.005f && a.robot == b.robot && abs(a.formantTweak - b.formantTweak) < 0.5f
 }

@@ -307,6 +307,9 @@ object VoicePanel {
         val pitch = slider("Pitch tweak", 48, { ((it.pitchTweak + 12f) * 2f).roundToInt() },
             { p -> val st = p / 2f - 12f; if (st == 0f) "0" else (if (st > 0) "+" else "") + "%.1f".format(st) },
             { s, p -> s.copy(pitchTweak = p / 2f - 12f) })
+        val formant = slider("Formant (throat size)", 80, { (it.formantTweak + 40f).roundToInt() },
+            { p -> val v = p - 40; if (v == 0) "0" else (if (v > 0) "+" else "") + "$v%" },
+            { s, p -> s.copy(formantTweak = (p - 40).toFloat()) })
         val distortion = slider("Distortion", 100, { (it.distortion * 100).roundToInt() }, { "$it%" },
             { s, p -> s.copy(distortion = p / 100f) })
         val volume = slider("Volume", 40, { (it.volume * 20).roundToInt() }, { "${it * 5}%" },
@@ -445,6 +448,7 @@ object VoicePanel {
             addView(subtitle)
             addView(dial, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(pitch)
+            addView(formant)
             addView(distortion)
             addView(volume)
             addView(robot)

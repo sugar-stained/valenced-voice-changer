@@ -18,7 +18,7 @@ object Native {
     }
 
     fun apply(v: VoiceSettings) {
-        if (loaded) runCatching { setParams(v.pitch, v.distortion, v.volume, v.robot, v.flavor) }
+        if (loaded) runCatching { setParams(v.pitch, v.distortion, v.volume, v.robot, v.flavor, v.formant, v.breath) }
     }
 
     fun statusSafe(): String =
@@ -32,5 +32,5 @@ object Native {
     @JvmStatic external fun processFloats(buf: FloatArray, off: Int, n: Int, channels: Int, rate: Int)
     @JvmStatic external fun processDirect(buf: java.nio.ByteBuffer, pos: Int, bytes: Int, isFloat: Boolean, channels: Int, rate: Int)
     @JvmStatic external fun javaBuffers(): Long
-    @JvmStatic external fun setParams(pitch: Float, distortion: Float, volume: Float, robot: Boolean, flavor: Int)
+    @JvmStatic external fun setParams(pitch: Float, distortion: Float, volume: Float, robot: Boolean, flavor: Int, formant: Float, breath: Float)
 }
