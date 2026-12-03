@@ -10,7 +10,6 @@ import android.os.Looper
 import android.widget.Toast
 import app.valenced.plugins.plugin
 import app.valenced.xposed.api.registerNativeMethod
-import de.robv.android.xposed.AndroidAppHelper
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import java.nio.ByteBuffer
@@ -47,11 +46,15 @@ private object State {
 private val hooks = mutableListOf<XC_MethodHook.Unhook>()
 
 private fun toast(message: String) {
-    val ctx = State.context ?: runCatching { AndroidAppHelper.currentApplication() }.getOrNull() ?: return
+    val ctx: Context = State.context ?: currentApp() ?: return
     Handler(Looper.getMainLooper()).post {
         runCatching { Toast.makeText(ctx, message, Toast.LENGTH_LONG).show() }
     }
 }
+
+private fun currentApp(): Context? = runCatching {
+    Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Context
+}.getOrNull()
 
 private fun clamp(x: Float): Float = if (x > 1f) 1f else if (x < -1f) -1f else x
 
