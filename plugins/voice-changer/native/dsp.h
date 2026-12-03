@@ -10,7 +10,12 @@ typedef struct {
     float distortion; // 0..1
     float volume;     // 0..2
     int robot;        // 0/1
+    int flavor;       // 0 = none, 1 = Annoying Orange tone, 2 = monotone "Translate"
 } Params;
+
+#define FLAVOR_ORANGE 1
+#define FLAVOR_TRANSLATE 2
+#define HIST 2048
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)
 
@@ -29,6 +34,11 @@ static void bq_highpass(Biquad *f, double rate, double hz, double q) {
 static void bq_lowpass(Biquad *f, double rate, double hz, double q) {
     double w = 2 * M_PI * hz / rate, c = cos(w), a = sin(w) / (2 * q);
     bq_set(f, (1 - c) / 2, 1 - c, (1 - c) / 2, 1 + a, -2 * c, 1 - a);
+}
+
+static void bq_peak(Biquad *f, double rate, double hz, double q, double db) {
+    double A = pow(10, db / 40), w = 2 * M_PI * hz / rate, c = cos(w), a = sin(w) / (2 * q);
+    bq_set(f, 1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A);
 }
 
 static void bq_shelf(Biquad *f, double rate, double hz, double db, int high) {
@@ -84,8 +94,11 @@ static inline float ps_run(Pitch *p, float x, float ratio) {
 typedef struct {
     Pitch pitch;
     Biquad f[3];
+    Biquad tone[4];   // flavor EQ
     float env;
     double phase;
+    float held;       // sample-and-hold for the digital tone
+    int holdCount;
 } Chan;
 
 typedef struct {
@@ -96,6 +109,10 @@ typedef struct {
     float comp;
     float gain;
     float drive;
+    float target;     // monotone target pitch in Hz
+    float hist[HIST]; // recent mono input for pitch detection
+    int histPos;
+    float detected;   // last detected pitch in Hz (0 = none)
     Chan ch[2];
 } Voice;
 
@@ -113,6 +130,8 @@ static void voice_configure(Voice *v, Params p, int rate) {
     }
     v->p = p;
     v->ratio = powf(2.0f, p.pitch / 12.0f);
+    v->target = 175.0f * powf(2.0f, p.pitch / 12.0f);
+    if (p.flavor == FLAVOR_TRANSLATE) v->ratio = 1.0f; // set per block by the pitch detector
     v->drive = 1.0f + p.distortion * 24.0f;
     float shift = fabsf(p.pitch);
     v->comp = shift > 0.25f ? 0.35f : 0.0f;
@@ -132,7 +151,26 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_shelf(&f[1], r, 3000, fminf(3.0f, p.pitch * 0.3f), 1);
         }
         if (p.distortion > 0.01f) bq_lowpass(&f[2], r, 9000 - p.distortion * 4000, 0.7);
+
+        Biquad *t = v->ch[c].tone;
+        for (int i = 0; i < 4; i++) t[i].on = 0;
+        if (p.flavor == FLAVOR_ORANGE) {
+            // Shape measured from an Annoying Orange clip: no bass, nasal honk ~1 kHz,
+            // dip ~1.6 kHz, squeak ~2.5 kHz, dull above ~5 kHz.
+            bq_highpass(&t[0], r, 300, 0.7);
+            bq_peak(&t[1], r, 1000, 1.2, 6.0);
+            bq_peak(&t[2], r, 1650, 1.5, -6.0);
+            bq_peak(&t[3], r, 2500, 1.5, 4.0);
+            bq_lowpass(&v->ch[c].f[2], r, 5500, 0.7);
+        } else if (p.flavor == FLAVOR_TRANSLATE) {
+            // Thin, clean "text to speech" tone.
+            bq_highpass(&t[0], r, 180, 0.7);
+            bq_peak(&t[1], r, 2600, 1.0, 3.0);
+            bq_peak(&t[2], r, 500, 1.0, -2.0);
+            bq_lowpass(&t[3], r, 6500, 0.7);
+        }
     }
+    if (p.flavor) { v->comp = 0.45f; v->gain = 1.35f; }
 }
 
 static inline float soft_clip(float x) {
@@ -141,15 +179,58 @@ static inline float soft_clip(float x) {
     return x - (x * x * x) / 6.75f;
 }
 
+/**
+ * Monotone: find the pitch of the latest audio and set the shift ratio so the voice lands on
+ * one fixed note. Runs once per buffer. Uses autocorrelation on a 4x decimated copy.
+ */
+static void voice_analyze(Voice *v) {
+    if (v->p.flavor != FLAVOR_TRANSLATE) return;
+    enum { N = 512, DEC = 4 };
+    static float d[N];
+    float energy = 0;
+    for (int i = 0; i < N; i++) {
+        int idx = (v->histPos - (N - i) * DEC) & (HIST - 1);
+        d[i] = v->hist[idx];
+        energy += d[i] * d[i];
+    }
+    float rate = (float)v->rate / DEC;
+    int lo = (int)(rate / 500), hi = (int)(rate / 70);
+    if (hi > N / 2) hi = N / 2;
+    if (energy / N < 1e-5f) return; // silence: keep the last ratio
+    float best = 0; int bestLag = 0;
+    for (int lag = lo; lag <= hi; lag++) {
+        float sum = 0;
+        for (int i = 0; i + lag < N; i++) sum += d[i] * d[i + lag];
+        if (sum > best) { best = sum; bestLag = lag; }
+    }
+    if (bestLag == 0 || best / energy < 0.45f) return; // not clearly voiced
+    float f0 = rate / bestLag;
+    v->detected = f0;
+    float want = v->target / f0;
+    if (want < 0.5f) want = 0.5f; else if (want > 2.0f) want = 2.0f;
+    v->ratio += (want - v->ratio) * 0.6f;
+}
+
+static inline void voice_listen(Voice *v, float x) {
+    v->hist[v->histPos] = x;
+    v->histPos = (v->histPos + 1) & (HIST - 1);
+}
+
 static inline int voice_active(const Params *p) {
-    return fabsf(p->pitch) > 0.05f || p->robot || p->distortion > 0.005f || fabsf(p->volume - 1.0f) > 0.01f;
+    return p->flavor != 0 || fabsf(p->pitch) > 0.05f || p->robot || p->distortion > 0.005f || fabsf(p->volume - 1.0f) > 0.01f;
 }
 
 static inline float voice_run(Voice *v, int c, float x) {
     Chan *ch = &v->ch[c & 1];
     float y = x;
 
-    if (fabsf(v->p.pitch) > 0.05f) y = ps_run(&ch->pitch, y, v->ratio);
+    if (fabsf(v->p.pitch) > 0.05f || v->p.flavor == FLAVOR_TRANSLATE) y = ps_run(&ch->pitch, y, v->ratio);
+    for (int i = 0; i < 4; i++) y = bq_run(&ch->tone[i], y);
+    if (v->p.flavor == FLAVOR_TRANSLATE) {
+        // Hold each sample for 3 samples (48 kHz -> 16 kHz) for a slightly digital edge.
+        if (ch->holdCount-- <= 0) { ch->held = y; ch->holdCount = 2; }
+        y = ch->held * 0.6f + y * 0.4f;
+    }
     y = bq_run(&ch->f[0], y);
     y = bq_run(&ch->f[1], y);
 

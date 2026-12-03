@@ -54,7 +54,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int g_created = 0;
 static atomic_int g_queues = 0;
 static atomic_long g_buffers = 0;
-static Params g_params = {0.f, 0.f, 1.f, 0};
+static Params g_params = {0.f, 0.f, 1.f, 0, 0};
 static atomic_int g_version = 1;
 static char g_format[96] = "none";
 static char g_installError[160] = "";
@@ -103,6 +103,18 @@ static void process(Recorder *r, void *buf, SLuint32 size) {
     }
     if (!voice_active(&r->voice.p)) return;
     int ch = r->channels > 0 ? r->channels : 1;
+
+    if (r->voice.p.flavor == FLAVOR_TRANSLATE) {
+        // Feed channel 0 to the pitch detector, then pick this buffer's shift ratio.
+        if (r->isFloat && r->bits == 32) {
+            float *s = (float *)buf;
+            for (SLuint32 i = 0; i < size / 4; i += ch) voice_listen(&r->voice, s[i]);
+        } else if (r->bits == 16) {
+            int16_t *s = (int16_t *)buf;
+            for (SLuint32 i = 0; i < size / 2; i += ch) voice_listen(&r->voice, s[i] / 32768.f);
+        }
+        voice_analyze(&r->voice);
+    }
 
     if (r->isFloat && r->bits == 32) {
         float *s = (float *)buf;
@@ -324,13 +336,15 @@ JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_recorders(JNIEnv *env
 }
 
 JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env, jclass cls, jfloat pitch,
-                                                                      jfloat distortion, jfloat volume, jboolean robot) {
+                                                                      jfloat distortion, jfloat volume, jboolean robot,
+                                                                      jint flavor) {
     (void)env; (void)cls;
     Params p;
     p.pitch = pitch < -12 ? -12 : (pitch > 12 ? 12 : pitch);
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
+    p.flavor = (flavor == FLAVOR_ORANGE || flavor == FLAVOR_TRANSLATE) ? flavor : 0;
     pthread_mutex_lock(&g_lock);
     g_params = p;
     pthread_mutex_unlock(&g_lock);

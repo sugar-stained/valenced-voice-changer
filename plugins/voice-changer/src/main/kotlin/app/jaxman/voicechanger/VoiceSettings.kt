@@ -9,18 +9,28 @@ data class VoiceSettings(
     val distortion: Float = 0f,
     val volume: Float = 1f,
     val robot: Boolean = false,
+    val flavor: Int = 0,
 ) {
-    val isOff get() = abs(pitch) < 0.01f && distortion < 0.005f && abs(volume - 1f) < 0.005f && !robot
+    val isOff get() = abs(pitch) < 0.01f && distortion < 0.005f && abs(volume - 1f) < 0.005f && !robot && flavor == 0
 }
 
 /** A dial stop: a base voice at an angle (0 = right, 90 = up). */
-data class Preset(val label: String, val angle: Float, val pitch: Float = 0f, val robot: Boolean = false)
+data class Preset(
+    val label: String,
+    val angle: Float,
+    val pitch: Float = 0f,
+    val robot: Boolean = false,
+    val flavor: Int = 0, // 1 = Annoying Orange tone, 2 = monotone Translate
+)
 
+// Six stops spread over the dial's 270 degree sweep.
 val PRESETS = listOf(
     Preset("Off", 225f),
-    Preset("Deep", 135f, pitch = -5f),
-    Preset("Robot", 45f, robot = true),
-    Preset("Baby", -45f, pitch = 9.5f),
+    Preset("Deep", 171f, pitch = -5f),
+    Preset("Robot", 117f, robot = true),
+    Preset("Baby", 63f, pitch = 9.5f),
+    Preset("Orange", 9f, pitch = 12f, flavor = 1),
+    Preset("Translate", -45f, flavor = 2),
 )
 
 /**
@@ -41,6 +51,7 @@ data class VoiceState(
         distortion = distortion,
         volume = volume,
         robot = base.robot || robot,
+        flavor = base.flavor,
     )
 
     val hasExtras get() = abs(pitchTweak) > 0.01f || distortion > 0.005f || abs(volume - 1f) > 0.005f || (robot && !base.robot)

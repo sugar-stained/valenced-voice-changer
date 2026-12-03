@@ -18,7 +18,7 @@ object Native {
     }
 
     fun apply(v: VoiceSettings) {
-        if (loaded) runCatching { setParams(v.pitch, v.distortion, v.volume, v.robot) }
+        if (loaded) runCatching { setParams(v.pitch, v.distortion, v.volume, v.robot, v.flavor) }
     }
 
     fun statusSafe(): String =
@@ -27,5 +27,5 @@ object Native {
     @JvmStatic external fun install(): String
     @JvmStatic external fun status(): String
     @JvmStatic external fun recorders(): Int
-    @JvmStatic external fun setParams(pitch: Float, distortion: Float, volume: Float, robot: Boolean)
+    @JvmStatic external fun setParams(pitch: Float, distortion: Float, volume: Float, robot: Boolean, flavor: Int)
 }
