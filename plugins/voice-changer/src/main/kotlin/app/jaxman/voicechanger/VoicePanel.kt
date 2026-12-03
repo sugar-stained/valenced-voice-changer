@@ -331,6 +331,92 @@ object VoicePanel {
             robot.isEnabled = !s.base.robot // the Robot preset already has it
         }
 
+        // ---- My presets: saved combos as chips. Tap to use, hold to delete.
+        val customs = CustomPresets.load(act)
+        val chipRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var rebuildChips: () -> Unit
+
+        fun chip(label: String, on: Boolean, dashed: Boolean = false) = TextView(act).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(dp(act, 12f), dp(act, 7f), dp(act, 12f), dp(act, 7f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(act, 16f).toFloat()
+                setColor(if (on) BLURPLE else Color.parseColor("#24262C"))
+                if (dashed) setStroke(dp(act, 1f), Color.parseColor("#4E5058"), dp(act, 4f).toFloat(), dp(act, 3f).toFloat())
+            }
+        }
+
+        fun saveCurrent() {
+            if (customs.size >= CustomPresets.MAX) {
+                toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
+                return
+            }
+            val input = android.widget.EditText(act).apply {
+                hint = "Name"
+                setSingleLine()
+                filters = arrayOf(android.text.InputFilter.LengthFilter(16))
+            }
+            val box = FrameLayout(act).apply {
+                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
+                addView(input)
+            }
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Save this voice")
+                .setView(box)
+                .setPositiveButton("Save") { _, _ ->
+                    val name = input.text.toString().trim().ifEmpty { "Preset ${customs.size + 1}" }
+                    customs.removeAll { it.name.equals(name, ignoreCase = true) }
+                    customs += CustomPreset(name, state)
+                    CustomPresets.save(act, customs)
+                    rebuildChips()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        rebuildChips = {
+            chipRow.removeAllViews()
+            val gap = dp(act, 8f)
+            customs.forEach { c ->
+                val v = chip(c.name, CustomPresets.same(c.state, state))
+                v.setOnClickListener { update(c.state); refresh(state) }
+                v.setOnLongClickListener {
+                    android.app.AlertDialog.Builder(act)
+                        .setTitle("Delete \"${c.name}\"?")
+                        .setPositiveButton("Delete") { _, _ ->
+                            customs.remove(c)
+                            CustomPresets.save(act, customs)
+                            rebuildChips()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                    true
+                }
+                chipRow.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
+            }
+            val add = chip("+ Save", false, dashed = true)
+            add.setOnClickListener { saveCurrent() }
+            chipRow.addView(add)
+        }
+        controls += { _ -> rebuildChips() }
+
+        val myPresets = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(act, 12f), 0, 0)
+            addView(TextView(act).apply {
+                text = "My presets"
+                textSize = 13f
+                setTextColor(muted)
+                setPadding(0, 0, 0, dp(act, 6f))
+            })
+            addView(android.widget.HorizontalScrollView(act).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+            })
+        }
+
         fun pill(label: String, filled: Boolean, onClick: () -> Unit) = TextView(act).apply {
             text = label
             textSize = 13f
@@ -362,6 +448,7 @@ object VoicePanel {
             addView(distortion)
             addView(volume)
             addView(robot)
+            addView(myPresets)
             addView(buttons)
         }
         val content = ScrollView(act).apply {
