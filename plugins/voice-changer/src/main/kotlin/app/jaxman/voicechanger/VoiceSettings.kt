@@ -20,17 +20,18 @@ data class Preset(
     val angle: Float,
     val pitch: Float = 0f,
     val robot: Boolean = false,
-    val flavor: Int = 0, // 1 = high pitched (Annoying Orange tone), 2 = annoying (monotone)
+    val flavor: Int = 0, // 1 = high pitched (Annoying Orange tone), 2 = annoying (monotone), 3 = princess
 )
 
-// Six stops spread over the dial's 270 degree sweep.
+// Seven stops, 45 degrees apart over the dial's 270 degree sweep.
 val PRESETS = listOf(
     Preset("Off", 225f),
-    Preset("Deep", 171f, pitch = -5f),
-    Preset("Robot", 117f, robot = true),
-    Preset("Baby", 63f, pitch = 9.5f),
-    Preset("High pitched", 9f, pitch = 12f, flavor = 1),
-    Preset("Annoying", -45f, flavor = 2),
+    Preset("Deep", 180f, pitch = -5f),
+    Preset("Robot", 135f, robot = true),
+    Preset("Baby", 90f, pitch = 9.5f),
+    Preset("High pitched", 45f, pitch = 12f, flavor = 1),
+    Preset("Annoying", 0f, flavor = 2),
+    Preset("Princess", -45f, pitch = 6f, flavor = 3),
 )
 
 /**

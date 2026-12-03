@@ -53,6 +53,13 @@ object VoicePanel {
         if (inCall) activity.runOnUiThread { showButton() }
     }
 
+    val isInCall get() = inCall
+
+    fun toast(message: String) {
+        val act = activityRef?.get() ?: return
+        act.runOnUiThread { android.widget.Toast.makeText(act, message, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
     fun setInCall(value: Boolean) {
         inCall = value
         val act = activityRef?.get() ?: return
@@ -217,7 +224,8 @@ object VoicePanel {
     private fun showDebug(act: Activity) {
         android.app.AlertDialog.Builder(act)
             .setTitle("Voice Changer debug")
-            .setMessage(Native.statusSafe() + "\n\nCall bar: " + describe(currentBar()) +
+            .setMessage(Native.statusSafe() + "\nJava recorder buffers changed: " +
+                runCatching { Native.javaBuffers() }.getOrDefault(-1L) + "\n\nCall bar: " + describe(currentBar()) +
                 "\nLabels near bottom: " + lastLabels)
             .setPositiveButton(android.R.string.ok, null)
             .show()

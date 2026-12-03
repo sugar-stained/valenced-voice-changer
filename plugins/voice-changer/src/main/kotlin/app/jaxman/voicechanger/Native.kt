@@ -27,5 +27,10 @@ object Native {
     @JvmStatic external fun install(): String
     @JvmStatic external fun status(): String
     @JvmStatic external fun recorders(): Int
+    @JvmStatic external fun processShorts(buf: ShortArray, off: Int, n: Int, channels: Int, rate: Int)
+    @JvmStatic external fun processBytes(buf: ByteArray, off: Int, bytes: Int, channels: Int, rate: Int)
+    @JvmStatic external fun processFloats(buf: FloatArray, off: Int, n: Int, channels: Int, rate: Int)
+    @JvmStatic external fun processDirect(buf: java.nio.ByteBuffer, pos: Int, bytes: Int, isFloat: Boolean, channels: Int, rate: Int)
+    @JvmStatic external fun javaBuffers(): Long
     @JvmStatic external fun setParams(pitch: Float, distortion: Float, volume: Float, robot: Boolean, flavor: Int)
 }

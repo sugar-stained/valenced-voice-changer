@@ -344,9 +344,106 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
-    p.flavor = (flavor == FLAVOR_ORANGE || flavor == FLAVOR_TRANSLATE) ? flavor : 0;
+    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_PRINCESS) ? flavor : 0;
     pthread_mutex_lock(&g_lock);
     g_params = p;
     pthread_mutex_unlock(&g_lock);
     atomic_fetch_add(&g_version, 1);
+}
+
+// ---------------------------------------------------------------- Java AudioRecord path
+// Used if Discord records something (like voice messages) through Android's Java recorder.
+
+static Voice g_javaVoice;
+static int g_javaVersion = 0;
+static pthread_mutex_t g_javaLock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_long g_javaBuffers = 0;
+
+static int java_prepare(int rate) {
+    int ver = atomic_load(&g_version);
+    if (ver != g_javaVersion || !g_javaVoice.ready || g_javaVoice.rate != rate) {
+        pthread_mutex_lock(&g_lock);
+        Params p = g_params;
+        pthread_mutex_unlock(&g_lock);
+        voice_configure(&g_javaVoice, p, rate);
+        g_javaVersion = ver;
+    }
+    return voice_active(&g_javaVoice.p);
+}
+
+static void java_run_f(float *s, int n, int ch, int rate) {
+    if (!java_prepare(rate)) return;
+    if (g_javaVoice.p.flavor == FLAVOR_TRANSLATE) {
+        for (int i = 0; i < n; i += ch) voice_listen(&g_javaVoice, s[i]);
+        voice_analyze(&g_javaVoice);
+    }
+    for (int i = 0; i < n; i++) s[i] = voice_run(&g_javaVoice, i % ch, s[i]);
+    atomic_fetch_add(&g_javaBuffers, 1);
+}
+
+static void java_run_16(int16_t *s, int n, int ch, int rate) {
+    if (!java_prepare(rate)) return;
+    if (g_javaVoice.p.flavor == FLAVOR_TRANSLATE) {
+        for (int i = 0; i < n; i += ch) voice_listen(&g_javaVoice, s[i] / 32768.f);
+        voice_analyze(&g_javaVoice);
+    }
+    for (int i = 0; i < n; i++) {
+        float v = voice_run(&g_javaVoice, i % ch, s[i] / 32768.f);
+        if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
+        s[i] = (int16_t)(v * 32767.f);
+    }
+    atomic_fetch_add(&g_javaBuffers, 1);
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_processShorts(JNIEnv *env, jclass cls, jshortArray arr,
+                                                                         jint off, jint n, jint ch, jint rate) {
+    (void)cls;
+    if (n <= 0 || ch <= 0) return;
+    jshort *p = (*env)->GetShortArrayElements(env, arr, NULL);
+    if (!p) return;
+    pthread_mutex_lock(&g_javaLock);
+    java_run_16((int16_t *)(p + off), n, ch, rate);
+    pthread_mutex_unlock(&g_javaLock);
+    (*env)->ReleaseShortArrayElements(env, arr, p, 0);
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_processBytes(JNIEnv *env, jclass cls, jbyteArray arr,
+                                                                        jint off, jint bytes, jint ch, jint rate) {
+    (void)cls;
+    if (bytes < 2 || ch <= 0) return;
+    jbyte *p = (*env)->GetByteArrayElements(env, arr, NULL);
+    if (!p) return;
+    pthread_mutex_lock(&g_javaLock);
+    java_run_16((int16_t *)(p + off), bytes / 2, ch, rate);
+    pthread_mutex_unlock(&g_javaLock);
+    (*env)->ReleaseByteArrayElements(env, arr, p, 0);
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_processFloats(JNIEnv *env, jclass cls, jfloatArray arr,
+                                                                         jint off, jint n, jint ch, jint rate) {
+    (void)cls;
+    if (n <= 0 || ch <= 0) return;
+    jfloat *p = (*env)->GetFloatArrayElements(env, arr, NULL);
+    if (!p) return;
+    pthread_mutex_lock(&g_javaLock);
+    java_run_f(p + off, n, ch, rate);
+    pthread_mutex_unlock(&g_javaLock);
+    (*env)->ReleaseFloatArrayElements(env, arr, p, 0);
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_processDirect(JNIEnv *env, jclass cls, jobject buffer,
+                                                                         jint pos, jint bytes, jboolean isFloat,
+                                                                         jint ch, jint rate) {
+    (void)cls;
+    uint8_t *base = (uint8_t *)(*env)->GetDirectBufferAddress(env, buffer);
+    if (!base || bytes <= 0 || ch <= 0) return;
+    pthread_mutex_lock(&g_javaLock);
+    if (isFloat) java_run_f((float *)(base + pos), bytes / 4, ch, rate);
+    else java_run_16((int16_t *)(base + pos), bytes / 2, ch, rate);
+    pthread_mutex_unlock(&g_javaLock);
+}
+
+JNIEXPORT jlong JNICALL Java_app_jaxman_voicechanger_Native_javaBuffers(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return atomic_load(&g_javaBuffers);
 }

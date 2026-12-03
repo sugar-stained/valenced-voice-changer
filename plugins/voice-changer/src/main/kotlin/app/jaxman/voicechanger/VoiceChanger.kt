@@ -39,6 +39,9 @@ val voiceChanger = plugin {
             }
         })
 
+        // Voice messages outside calls.
+        VoiceNotes.install(hooks)
+
         registerNativeMethod("${manifest.id}.status") { _ ->
             mapOf(
                 "native" to Native.statusSafe(),

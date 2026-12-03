@@ -15,6 +15,7 @@ typedef struct {
 
 #define FLAVOR_ORANGE 1
 #define FLAVOR_TRANSLATE 2
+#define FLAVOR_PRINCESS 3
 #define HIST 2048
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)
@@ -162,6 +163,12 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_peak(&t[2], r, 1650, 1.5, -6.0);
             bq_peak(&t[3], r, 2500, 1.5, 4.0);
             bq_lowpass(&v->ch[c].f[2], r, 5500, 0.7);
+        } else if (p.flavor == FLAVOR_PRINCESS) {
+            // Sweet and airy: no boom, soft mids, gentle presence, sparkly top.
+            bq_highpass(&t[0], r, 220, 0.7);
+            bq_peak(&t[1], r, 700, 1.0, -2.0);
+            bq_peak(&t[2], r, 3200, 1.0, 2.5);
+            bq_shelf(&t[3], r, 8000, 5.0, 1);
         } else if (p.flavor == FLAVOR_TRANSLATE) {
             // Thin, clean "text to speech" tone.
             bq_highpass(&t[0], r, 180, 0.7);
