@@ -164,7 +164,7 @@ object VoicePanel {
             if (!desc.isNullOrBlank() && v.isShown) {
                 val loc = IntArray(2).also { v.getLocationOnScreen(it) }
                 if (loc[1] > root.height / 2) labels += desc
-                if (HANGUP.containsMatchIn(desc) && loc[1] > bestY && isCallRow(v.parent as? ViewGroup, root.width)) {
+                if (HANGUP.containsMatchIn(desc) && loc[1] > bestY && isCallRow(v, root.width)) {
                     best = v; bestY = loc[1]
                 }
             }
@@ -175,19 +175,30 @@ object VoicePanel {
         return best?.parent as? View
     }
 
-    /** The call controls row is wide and holds several buttons (camera, mic, share, soundboard, hang up). */
-    private fun isCallRow(row: ViewGroup?, screenWidth: Int): Boolean {
-        if (row == null || !row.isShown) return false
-        if (row.width < screenWidth * 0.6f) return false
-        var visible = 0
-        for (i in 0 until row.childCount) if (row.getChildAt(i).isShown) visible++
-        return visible >= 3
+    /**
+     * The call controls row is wide, holds 4+ buttons (camera, mic, share, soundboard, hang up),
+     * and the hang-up button is the rightmost of them.
+     */
+    private fun isCallRow(hangup: View, screenWidth: Int): Boolean {
+        val row = hangup.parent as? ViewGroup ?: return false
+        if (!row.isShown || row.width < screenWidth * 0.6f) return false
+        val shown = (0 until row.childCount).map { row.getChildAt(it) }.filter { it.isShown && it.width > 0 }
+        if (shown.size < 4) return false
+        return shown.maxByOrNull { it.x + it.width } === hangup
+    }
+
+    private fun describe(row: View?): String {
+        val g = row as? ViewGroup ?: return "none"
+        val loc = IntArray(2).also { g.getLocationOnScreen(it) }
+        val kids = (0 until g.childCount).map { g.getChildAt(it) }.filter { it.isShown }
+            .joinToString(", ") { it.contentDescription?.toString() ?: it.javaClass.simpleName }
+        return "${g.width}x${g.height} at y=${loc[1]} [$kids]"
     }
 
     private fun showDebug(act: Activity) {
         android.app.AlertDialog.Builder(act)
             .setTitle("Voice Changer debug")
-            .setMessage(Native.statusSafe() + "\n\nCall bar: " + (if (currentBar() != null) "found" else "not found") +
+            .setMessage(Native.statusSafe() + "\n\nCall bar: " + describe(currentBar()) +
                 "\nLabels near bottom: " + lastLabels)
             .setPositiveButton(android.R.string.ok, null)
             .show()
