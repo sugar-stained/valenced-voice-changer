@@ -3,35 +3,53 @@ package app.jaxman.voicechanger
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import java.lang.ref.WeakReference
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** Floating voice button shown during calls, and the dial sheet it opens. */
+/** The voice button (docked to Discord's call bar when it can find it) and the voice sheet. */
 object VoicePanel {
-    private const val PREFS = "jaxman.voicechanger"
     private var activityRef: WeakReference<Activity>? = null
-    private var button: View? = null
+    private var button: VoiceIcon? = null
     private var dialog: Dialog? = null
     private var inCall = false
+    private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
 
-    var effect: Int = 0
+    // Call bar tracking
+    private var barRef: WeakReference<View>? = null
+    private var lastSearch = 0L
+    private var floatTop = -1
+    var lastLabels: String = "not searched"
+        private set
+
+    private val BLURPLE = Color.parseColor("#5865F2")
+    private val HANGUP = Regex("(?i)(disconnect|leave|hang ?up|end call|end the call)")
+
+    var settings = VoiceSettings()
         private set
 
     fun attach(activity: Activity) {
         activityRef = WeakReference(activity)
-        effect = activity.getSharedPreferences(PREFS, 0).getInt("effect", 0)
-        Native.setEffectSafe(effect)
+        settings = VoiceSettings.load(activity)
+        Native.apply(settings)
         if (inCall) activity.runOnUiThread { showButton() }
     }
 
@@ -41,124 +59,266 @@ object VoicePanel {
         act.runOnUiThread { if (value) showButton() else hideButton() }
     }
 
-    private fun choose(stop: Stop, title: TextView?) {
-        effect = stop.effect
-        Native.setEffectSafe(effect)
-        activityRef?.get()?.getSharedPreferences(PREFS, 0)?.edit()?.putInt("effect", effect)?.apply()
-        title?.text = titleFor(effect)
-        updateButton()
-    }
-
-    private fun titleFor(effect: Int): String {
-        val stop = STOPS.firstOrNull { it.effect == effect } ?: STOPS[0]
-        return if (stop.effect == 0) "Off (your normal voice)" else stop.label
+    private fun update(new: VoiceSettings) {
+        settings = new
+        Native.apply(new)
+        activityRef?.get()?.let { new.save(it) }
+        button?.active = !new.isOff
     }
 
     private fun dp(act: Activity, v: Float) = (v * act.resources.displayMetrics.density).toInt()
 
-    private fun updateButton() {
-        val b = button as? TextView ?: return
-        val bg = b.background as? GradientDrawable ?: return
-        bg.setColor(Color.parseColor(if (effect == 0) "#2B2D31" else "#5865F2"))
-    }
+    // ------------------------------------------------------------------ button
 
-    @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+    @SuppressLint("ClickableViewAccessibility")
     private fun showButton() {
         val act = activityRef?.get() ?: return
-        if (act.isFinishing) return
-        if (button?.parent != null) return
+        if (act.isFinishing || button?.parent != null) return
         val root = act.window?.decorView as? ViewGroup ?: return
-        val size = dp(act, 52f)
+        val size = dp(act, 50f)
 
-        val b = TextView(act).apply {
-            text = "🎙"
-            textSize = 22f
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor(if (effect == 0) "#2B2D31" else "#5865F2"))
-                setStroke(dp(act, 1.5f), Color.parseColor("#4E5058"))
-            }
-            elevation = dp(act, 8f).toFloat()
+        val b = VoiceIcon(act).apply {
+            active = !settings.isOff
+            elevation = dp(act, 6f).toFloat()
             contentDescription = "Voice changer"
         }
-        val lp = FrameLayout.LayoutParams(size, size, Gravity.START or Gravity.TOP).apply {
-            leftMargin = dp(act, 14f)
-            topMargin = (act.resources.displayMetrics.heightPixels * 0.42f).toInt()
-        }
+        root.addView(b, FrameLayout.LayoutParams(size, size, Gravity.START or Gravity.TOP))
+        button = b
+        if (floatTop < 0) floatTop = (act.resources.displayMetrics.heightPixels * 0.42f).toInt()
 
-        // Tap opens the dial, drag moves the button up and down, long press shows debug info.
+        // Tap opens the sheet, long press shows debug info, drag moves it (only while floating).
         var downY = 0f
         var startTop = 0
         var moved = false
         b.setOnTouchListener { v, e ->
-            val p = v.layoutParams as FrameLayout.LayoutParams
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = e.rawY; startTop = p.topMargin; moved = false }
+                MotionEvent.ACTION_DOWN -> { downY = e.rawY; startTop = floatTop; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - downY
                     if (abs(dy) > dp(act, 6f)) moved = true
-                    if (moved) {
-                        p.topMargin = (startTop + dy).toInt().coerceIn(dp(act, 40f), root.height - size - dp(act, 40f))
-                        v.layoutParams = p
+                    if (moved && currentBar() == null) {
+                        floatTop = (startTop + dy).toInt().coerceIn(dp(act, 40f), root.height - size - dp(act, 40f))
+                        position(act, v)
                     }
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
-                    if (e.eventTime - e.downTime > 600) showDebug(act) else openDial(act)
+                    if (e.eventTime - e.downTime > 600) showDebug(act) else openSheet(act)
                 }
             }
             true
         }
-        root.addView(b, lp)
-        button = b
+
+        // Follow the call bar every frame, since it can move and resize.
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            button?.let { position(act, it) }
+            true
+        }
+        root.viewTreeObserver.addOnPreDrawListener(listener)
+        preDraw = listener
+        position(act, b)
     }
 
     private fun hideButton() {
-        button?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        val b = button
+        if (b != null) {
+            preDraw?.let { (b.parent as? View)?.viewTreeObserver?.removeOnPreDrawListener(it) }
+            (b.parent as? ViewGroup)?.removeView(b)
+        }
+        preDraw = null
         button = null
+        barRef = null
         dialog?.dismiss()
         dialog = null
+    }
+
+    private fun currentBar(): View? = barRef?.get()?.takeIf { it.isAttachedToWindow && it.isShown && it.height > 0 }
+
+    private fun position(act: Activity, b: View) {
+        var bar = currentBar()
+        val now = SystemClock.uptimeMillis()
+        if (bar == null && now - lastSearch > 500) {
+            lastSearch = now
+            bar = findCallBar(act)
+            barRef = bar?.let { WeakReference(it) }
+        }
+        val root = b.parent as? View ?: return
+        val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
+        val round: Boolean
+        val x: Float
+        val y: Float
+        if (bar != null) {
+            val loc = IntArray(2).also { bar.getLocationOnScreen(it) }
+            x = (loc[0] - rootLoc[0]).toFloat()
+            y = (loc[1] - rootLoc[1] - b.height - dp(act, 26f)).toFloat()
+            round = false
+        } else {
+            x = dp(act, 14f).toFloat()
+            y = floatTop.toFloat()
+            round = true
+        }
+        if (b.translationX != x) b.translationX = x
+        if (b.translationY != y) b.translationY = y
+        (b as? VoiceIcon)?.let { if (it.round != round) it.round = round }
+    }
+
+    /** Finds the row holding Discord's hang-up button, by its accessibility label. */
+    private fun findCallBar(act: Activity): View? {
+        val root = act.window?.decorView ?: return null
+        val labels = mutableListOf<String>()
+        var best: View? = null
+        var bestY = -1
+        fun walk(v: View, depth: Int) {
+            if (depth > 60 || v === button) return
+            val desc = v.contentDescription?.toString()
+            if (!desc.isNullOrBlank() && v.isShown) {
+                val loc = IntArray(2).also { v.getLocationOnScreen(it) }
+                if (loc[1] > root.height / 2) labels += desc
+                if (HANGUP.containsMatchIn(desc) && loc[1] > bestY) { best = v; bestY = loc[1] }
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
+        }
+        walk(root, 0)
+        lastLabels = labels.distinct().take(15).joinToString(" | ").ifEmpty { "none" }
+        return best?.parent as? View
     }
 
     private fun showDebug(act: Activity) {
         android.app.AlertDialog.Builder(act)
             .setTitle("Voice Changer debug")
-            .setMessage(Native.statusSafe())
+            .setMessage(Native.statusSafe() + "\n\nCall bar: " + (if (currentBar() != null) "found" else "not found") +
+                "\nLabels near bottom: " + lastLabels)
             .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 
-    @SuppressLint("SetTextI18n")
-    fun openDial(act: Activity) {
+    // ------------------------------------------------------------------ sheet
+
+    private fun titleFor(s: VoiceSettings): String {
+        val i = presetFor(s)
+        return when {
+            i == 0 -> "Off (your normal voice)"
+            i > 0 -> PRESETS[i].label
+            else -> "Custom"
+        }
+    }
+
+    @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
+    fun openSheet(act: Activity) {
         if (dialog?.isShowing == true) return
         val pad = dp(act, 20f)
+        val muted = Color.parseColor("#9A9CA3")
+
         val title = TextView(act).apply {
-            text = titleFor(effect)
-            textSize = 26f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(act).apply {
             text = "Turn the dial, or tap a name"
-            textSize = 15f
-            setTextColor(Color.parseColor("#9A9CA3"))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(act, 6f), 0, dp(act, 8f))
+            textSize = 15f; setTextColor(muted); gravity = Gravity.CENTER
+            setPadding(0, dp(act, 6f), 0, dp(act, 4f))
         }
-        val dial = DialView(act, effect) { stop -> choose(stop, title) }
 
-        val content = LinearLayout(act).apply {
+        lateinit var dial: DialView
+        val controls = mutableListOf<(VoiceSettings) -> Unit>() // refreshers for the sliders
+        var syncing = false
+
+        fun refresh(s: VoiceSettings) {
+            syncing = true
+            title.text = titleFor(s)
+            dial.select(presetFor(s))
+            controls.forEach { it(s) }
+            syncing = false
+        }
+
+        dial = DialView(act, presetFor(settings)) { index ->
+            update(PRESETS[index].settings)
+            refresh(settings)
+        }
+
+        fun slider(name: String, max: Int, toProgress: (VoiceSettings) -> Int, fmt: (Int) -> String,
+                   apply: (VoiceSettings, Int) -> VoiceSettings): View {
+            val value = TextView(act).apply { textSize = 15f; setTextColor(Color.WHITE) }
+            val label = TextView(act).apply { text = name; textSize = 15f; setTextColor(muted) }
+            val head = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(value)
+            }
+            val bar = SeekBar(act).apply {
+                this.max = max
+                progressTintList = ColorStateList.valueOf(BLURPLE)
+                thumbTintList = ColorStateList.valueOf(Color.WHITE)
+                progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3C43"))
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                        value.text = fmt(p)
+                        if (fromUser && !syncing) { update(apply(settings, p)); refresh(settings) }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar) {}
+                    override fun onStopTrackingTouch(sb: SeekBar) {}
+                })
+            }
+            controls += { s -> bar.progress = toProgress(s); value.text = fmt(bar.progress) }
+            return LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(act, 10f), 0, 0)
+                addView(head)
+                addView(bar)
+            }
+        }
+
+        val pitch = slider("Pitch", 48, { ((it.pitch + 12f) * 2f).roundToInt() },
+            { p -> val st = p / 2f - 12f; if (st == 0f) "0" else (if (st > 0) "+" else "") + "%.1f".format(st) },
+            { s, p -> s.copy(pitch = p / 2f - 12f) })
+        val distortion = slider("Distortion", 100, { (it.distortion * 100).roundToInt() }, { "$it%" },
+            { s, p -> s.copy(distortion = p / 100f) })
+        val volume = slider("Volume", 40, { (it.volume * 20).roundToInt() }, { "${it * 5}%" },
+            { s, p -> s.copy(volume = p / 20f) })
+
+        val robot = Switch(act).apply {
+            text = "Robot"
+            textSize = 15f
+            setTextColor(muted)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(BLURPLE, Color.parseColor("#3A3C43")),
+            )
+            setPadding(0, dp(act, 14f), 0, 0)
+            setOnCheckedChangeListener { _, checked ->
+                if (!syncing) { update(settings.copy(robot = checked)); refresh(settings) }
+            }
+        }
+        controls += { s -> robot.isChecked = s.robot }
+
+        val reset = TextView(act).apply {
+            text = "Reset to normal voice"
+            textSize = 15f; setTextColor(BLURPLE); gravity = Gravity.CENTER
+            setPadding(0, dp(act, 18f), 0, dp(act, 4f))
+            setOnClickListener { update(VoiceSettings()); refresh(settings) }
+        }
+
+        val column = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(act, 28f), pad, pad)
+            setPadding(pad, dp(act, 26f), pad, pad)
+            addView(title)
+            addView(subtitle)
+            addView(dial, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(pitch)
+            addView(distortion)
+            addView(volume)
+            addView(robot)
+            addView(reset)
+        }
+        val content = ScrollView(act).apply {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0E1015"))
                 cornerRadius = dp(act, 24f).toFloat()
             }
-            addView(title)
-            addView(subtitle)
-            addView(dial, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(column)
         }
+
+        refresh(settings)
 
         val d = Dialog(act).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)

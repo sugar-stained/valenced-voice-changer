@@ -15,25 +15,13 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
-/** One stop on the dial: the native effect id, its label, and its angle (0 = right, 90 = up). */
-data class Stop(val effect: Int, val label: String, val angle: Float)
-
-val STOPS = listOf(
-    Stop(0, "Off", 225f),
-    Stop(2, "Girl", 180f),
-    Stop(3, "Deep", 135f),
-    Stop(1, "Robot", 90f),
-    Stop(4, "Baby", 45f),
-    Stop(5, "Mommy", 0f),
-    Stop(6, "BAD", -45f),
-)
-
 /** The voice dial, drawn to match the design: outer ring with ticks, inner knob, blurple pointer. */
-class DialView(context: Context, initialEffect: Int, private val onPick: (Stop) -> Unit) : View(context) {
+class DialView(context: Context, initial: Int, private val onPick: (Int) -> Unit) : View(context) {
     private val density = context.resources.displayMetrics.density
     private fun dp(v: Float) = v * density
 
-    private var selected = STOPS.indexOfFirst { it.effect == initialEffect }.coerceAtLeast(0)
+    /** Index into PRESETS, or -1 when the sliders are set to something custom. */
+    private var selected = initial
 
     private val outerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E1F25") }
     private val outerStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -66,9 +54,8 @@ class DialView(context: Context, initialEffect: Int, private val onPick: (Stop) 
     private var innerR = 0f
     private var labelR = 0f
 
-    fun select(effect: Int) {
-        val i = STOPS.indexOfFirst { it.effect == effect }
-        if (i >= 0) { selected = i; invalidate() }
+    fun select(index: Int) {
+        if (index != selected) { selected = index; invalidate() }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -94,7 +81,7 @@ class DialView(context: Context, initialEffect: Int, private val onPick: (Stop) 
         canvas.drawCircle(cx, cy, innerR, innerFill)
         canvas.drawCircle(cx, cy, innerR, innerStroke)
 
-        STOPS.forEachIndexed { i, stop ->
+        PRESETS.forEachIndexed { i, stop ->
             val on = i == selected
             val r1 = if (on) outerR * 0.80f else outerR * 0.86f
             val r2 = outerR * 0.93f
@@ -106,14 +93,15 @@ class DialView(context: Context, initialEffect: Int, private val onPick: (Stop) 
             canvas.drawText(stop.label, tx, ty, p)
         }
 
-        val a = STOPS[selected].angle
+        if (selected < 0) return
+        val a = PRESETS[selected].angle
         canvas.drawLine(px(a, innerR * 0.32f), py(a, innerR * 0.32f), px(a, innerR * 0.72f), py(a, innerR * 0.72f), pointer)
     }
 
     private fun nearest(angle: Float): Int {
         var best = 0
         var bestDist = Float.MAX_VALUE
-        STOPS.forEachIndexed { i, stop ->
+        PRESETS.forEachIndexed { i, stop ->
             var d = abs(angle - stop.angle) % 360f
             if (d > 180f) d = 360f - d
             if (d < bestDist) { bestDist = d; best = i }
@@ -126,7 +114,7 @@ class DialView(context: Context, initialEffect: Int, private val onPick: (Stop) 
         selected = i
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         invalidate()
-        onPick(STOPS[i])
+        onPick(i)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

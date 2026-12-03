@@ -1,18 +1,16 @@
-// Voice effects for the Voice Changer plugin.
+// Voice effects for the Voice Changer plugin: pitch, robot, distortion, volume.
 #pragma once
 #include <math.h>
 #include <string.h>
 
-#define VC_OFF 0
-#define VC_ROBOT 1
-#define VC_GIRL 2
-#define VC_DEEP 3
-#define VC_BABY 4
-#define VC_MOMMY 5
-#define VC_BAD 6
-#define VC_COUNT 7
-
 #define PS_MAX 4096
+
+typedef struct {
+    float pitch;      // semitones, -12..+12
+    float distortion; // 0..1
+    float volume;     // 0..2
+    int robot;        // 0/1
+} Params;
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)
 
@@ -31,11 +29,6 @@ static void bq_highpass(Biquad *f, double rate, double hz, double q) {
 static void bq_lowpass(Biquad *f, double rate, double hz, double q) {
     double w = 2 * M_PI * hz / rate, c = cos(w), a = sin(w) / (2 * q);
     bq_set(f, (1 - c) / 2, 1 - c, (1 - c) / 2, 1 + a, -2 * c, 1 - a);
-}
-
-static void bq_peak(Biquad *f, double rate, double hz, double q, double db) {
-    double A = pow(10, db / 40), w = 2 * M_PI * hz / rate, c = cos(w), a = sin(w) / (2 * q);
-    bq_set(f, 1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A);
 }
 
 static void bq_shelf(Biquad *f, double rate, double hz, double db, int high) {
@@ -86,76 +79,59 @@ static inline float ps_run(Pitch *p, float x, float ratio) {
     return y;
 }
 
-// ------------------------------------------------------------------ per-channel chain
+// ------------------------------------------------------------------ voice chain
 
 typedef struct {
     Pitch pitch;
-    Biquad f[4];
-    float env;      // compressor envelope
-    double phase;   // robot carrier
+    Biquad f[3];
+    float env;
+    double phase;
 } Chan;
 
 typedef struct {
-    int effect;
+    Params p;
     int rate;
+    int ready;
     float ratio;
-    float comp;     // compressor amount (0 = off)
-    float gain;     // output gain
+    float comp;
+    float gain;
+    float drive;
     Chan ch[2];
 } Voice;
 
-static void voice_setup(Voice *v, int effect, int rate) {
-    memset(v, 0, sizeof(*v));
-    v->effect = effect;
-    v->rate = rate > 0 ? rate : 48000;
-    v->ratio = 1.0f;
-    v->gain = 1.0f;
-    double r = v->rate;
-    for (int c = 0; c < 2; c++) {
-        Chan *ch = &v->ch[c];
-        float win = (float)(r * 0.030); // ~30 ms grains
-        ch->pitch.size = win > PS_MAX - 4 ? PS_MAX - 4 : win;
-        Biquad *f = ch->f;
-        switch (effect) {
-            case VC_GIRL:
-                v->ratio = 1.36f;  // about +5 semitones
-                bq_highpass(&f[0], r, 160, 0.7);
-                bq_peak(&f[1], r, 250, 1.0, -2.5);      // less chest
-                bq_shelf(&f[2], r, 3200, 3.0, 1);       // brighter
-                v->comp = 0.3f; v->gain = 1.25f;
-                break;
-            case VC_DEEP:
-                v->ratio = 0.74f;  // about -5 semitones
-                bq_shelf(&f[0], r, 160, 4.0, 0);        // more bass
-                bq_peak(&f[1], r, 2500, 1.0, -2.0);
-                bq_lowpass(&f[2], r, 7000, 0.7);
-                v->comp = 0.4f; v->gain = 1.25f;
-                break;
-            case VC_BABY:
-                v->ratio = 1.75f;  // about +9.5 semitones
-                bq_highpass(&f[0], r, 260, 0.7);
-                bq_shelf(&f[1], r, 3000, 2.0, 1);
-                v->comp = 0.3f; v->gain = 1.25f;
-                break;
-            case VC_MOMMY:
-                v->ratio = 1.22f;  // about +3.5 semitones, warm and soft
-                bq_highpass(&f[0], r, 120, 0.7);
-                bq_peak(&f[1], r, 450, 0.9, 2.0);       // warmth
-                bq_peak(&f[2], r, 3500, 1.2, -2.0);     // softer edges
-                bq_lowpass(&f[3], r, 8000, 0.7);
-                v->comp = 0.5f; v->gain = 1.3f;
-                break;
-            case VC_BAD:
-                v->ratio = 1.12f;  // about +2 semitones, smooth and polished
-                bq_highpass(&f[0], r, 110, 0.7);
-                bq_peak(&f[1], r, 320, 1.0, -1.5);      // clear the mud
-                bq_peak(&f[2], r, 4500, 1.0, 3.0);      // presence
-                bq_shelf(&f[3], r, 10000, 4.0, 1);      // breathy air
-                v->comp = 0.6f; v->gain = 1.35f;
-                break;
-            default:
-                break;
+/** Applies new settings. Keeps the pitch buffers so changes mid-call don't click. */
+static void voice_configure(Voice *v, Params p, int rate) {
+    rate = rate > 0 ? rate : 48000;
+    if (!v->ready || v->rate != rate) {
+        memset(v, 0, sizeof(*v));
+        v->rate = rate;
+        v->ready = 1;
+        for (int c = 0; c < 2; c++) {
+            float win = (float)(rate * 0.030);
+            v->ch[c].pitch.size = win > PS_MAX - 4 ? PS_MAX - 4 : win;
         }
+    }
+    v->p = p;
+    v->ratio = powf(2.0f, p.pitch / 12.0f);
+    v->drive = 1.0f + p.distortion * 24.0f;
+    float shift = fabsf(p.pitch);
+    v->comp = shift > 0.25f ? 0.35f : 0.0f;
+    v->gain = shift > 0.25f ? 1.2f : 1.0f;
+
+    double r = rate;
+    for (int c = 0; c < 2; c++) {
+        Biquad *f = v->ch[c].f;
+        for (int i = 0; i < 3; i++) f[i].on = 0;
+        if (p.pitch < -0.25f) {
+            // Lower voice: fuller bass, slightly darker top.
+            bq_shelf(&f[0], r, 160, fminf(4.5f, -p.pitch * 0.8f), 0);
+            bq_lowpass(&f[1], r, 7000, 0.7);
+        } else if (p.pitch > 0.25f) {
+            // Higher voice: trim the boom, add a little brightness.
+            bq_highpass(&f[0], r, 110 + p.pitch * 15, 0.7);
+            bq_shelf(&f[1], r, 3000, fminf(3.0f, p.pitch * 0.3f), 1);
+        }
+        if (p.distortion > 0.01f) bq_lowpass(&f[2], r, 9000 - p.distortion * 4000, 0.7);
     }
 }
 
@@ -165,28 +141,36 @@ static inline float soft_clip(float x) {
     return x - (x * x * x) / 6.75f;
 }
 
+static inline int voice_active(const Params *p) {
+    return fabsf(p->pitch) > 0.05f || p->robot || p->distortion > 0.005f || fabsf(p->volume - 1.0f) > 0.01f;
+}
+
 static inline float voice_run(Voice *v, int c, float x) {
     Chan *ch = &v->ch[c & 1];
-    switch (v->effect) {
-        case VC_OFF:
-            return x;
-        case VC_ROBOT: {
-            // Ring modulation at 70 Hz, the original test effect.
-            float y = x * (float)sin(ch->phase) * 1.4f;
-            ch->phase += 2.0 * M_PI * 70.0 / v->rate;
-            if (ch->phase > 2 * M_PI) ch->phase -= 2 * M_PI;
-            return y > 1.f ? 1.f : (y < -1.f ? -1.f : y);
-        }
-        default: {
-            float y = ps_run(&ch->pitch, x, v->ratio);
-            for (int i = 0; i < 4; i++) y = bq_run(&ch->f[i], y);
-            if (v->comp > 0) {
-                float a = fabsf(y);
-                ch->env += (a > ch->env ? 0.01f : 0.0005f) * (a - ch->env);
-                float over = ch->env - 0.25f;
-                if (over > 0) y *= 1.0f / (1.0f + over * v->comp * 4.0f);
-            }
-            return soft_clip(y * v->gain);
-        }
+    float y = x;
+
+    if (fabsf(v->p.pitch) > 0.05f) y = ps_run(&ch->pitch, y, v->ratio);
+    y = bq_run(&ch->f[0], y);
+    y = bq_run(&ch->f[1], y);
+
+    if (v->comp > 0) {
+        float a = fabsf(y);
+        ch->env += (a > ch->env ? 0.01f : 0.0005f) * (a - ch->env);
+        float over = ch->env - 0.25f;
+        if (over > 0) y *= 1.0f / (1.0f + over * v->comp * 4.0f);
     }
+
+    if (v->p.robot) {
+        // Ring modulation at 70 Hz: the original robot test effect.
+        y = y * (float)sin(ch->phase) * 1.4f;
+        ch->phase += 2.0 * M_PI * 70.0 / v->rate;
+        if (ch->phase > 2 * M_PI) ch->phase -= 2 * M_PI;
+    }
+
+    if (v->p.distortion > 0.005f) {
+        y = tanhf(y * v->drive) / (1.0f + v->p.distortion * 0.8f);
+        y = bq_run(&ch->f[2], y);
+    }
+
+    return soft_clip(y * v->gain * v->p.volume);
 }

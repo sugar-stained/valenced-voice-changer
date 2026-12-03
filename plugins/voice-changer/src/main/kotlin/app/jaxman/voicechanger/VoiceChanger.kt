@@ -42,7 +42,7 @@ val voiceChanger = plugin {
         registerNativeMethod("${manifest.id}.status") { _ ->
             mapOf(
                 "native" to Native.statusSafe(),
-                "effect" to VoicePanel.effect.toString(),
+                "settings" to VoicePanel.settings.toString(),
             )
         }
     }
@@ -50,7 +50,7 @@ val voiceChanger = plugin {
     stop {
         hooks.forEach { runCatching { it.unhook() } }
         hooks.clear()
-        Native.setEffectSafe(0)
+        Native.apply(VoiceSettings())
         VoicePanel.setInCall(false)
         log.i("Voice Changer unloaded")
     }

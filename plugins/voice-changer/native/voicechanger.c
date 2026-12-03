@@ -44,6 +44,7 @@ typedef struct {
     SLuint32 sizes[MAX_QUEUED];
     int head, count;
     Voice voice;
+    int version;
     int used;
 } Recorder;
 
@@ -53,7 +54,8 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int g_created = 0;
 static atomic_int g_queues = 0;
 static atomic_long g_buffers = 0;
-static atomic_int g_effect = VC_OFF;
+static Params g_params = {0.f, 0.f, 1.f, 0};
+static atomic_int g_version = 1;
 static char g_format[96] = "none";
 static char g_installError[160] = "";
 static int g_installed = 0;
@@ -90,11 +92,16 @@ static Recorder *find_by_queue(SLAndroidSimpleBufferQueueItf q) {
 // ---------------------------------------------------------------- effect
 
 static void process(Recorder *r, void *buf, SLuint32 size) {
-    int effect = atomic_load(&g_effect);
     if (buf == NULL || size == 0) return;
-    if (effect != r->voice.effect || r->voice.rate != (r->rate > 0 ? r->rate : 48000))
-        voice_setup(&r->voice, effect, r->rate);
-    if (effect == VC_OFF) return;
+    int ver = atomic_load(&g_version);
+    if (ver != r->version || !r->voice.ready) {
+        pthread_mutex_lock(&g_lock);
+        Params p = g_params;
+        pthread_mutex_unlock(&g_lock);
+        voice_configure(&r->voice, p, r->rate);
+        r->version = ver;
+    }
+    if (!voice_active(&r->voice.p)) return;
     int ch = r->channels > 0 ? r->channels : 1;
 
     if (r->isFloat && r->bits == 32) {
@@ -316,8 +323,16 @@ JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_recorders(JNIEnv *env
     return atomic_load(&g_created);
 }
 
-JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setEffect(JNIEnv *env, jclass cls, jint effect) {
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env, jclass cls, jfloat pitch,
+                                                                      jfloat distortion, jfloat volume, jboolean robot) {
     (void)env; (void)cls;
-    if (effect < 0 || effect >= VC_COUNT) effect = VC_OFF;
-    atomic_store(&g_effect, effect);
+    Params p;
+    p.pitch = pitch < -12 ? -12 : (pitch > 12 ? 12 : pitch);
+    p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
+    p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
+    p.robot = robot ? 1 : 0;
+    pthread_mutex_lock(&g_lock);
+    g_params = p;
+    pthread_mutex_unlock(&g_lock);
+    atomic_fetch_add(&g_version, 1);
 }
