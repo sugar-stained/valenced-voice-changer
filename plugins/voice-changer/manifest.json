@@ -4,7 +4,7 @@
 	"name": "Voice Changer",
 	"description": "Changes your mic in voice calls. Test build: robot effect and mic hook check.",
 	"author": "jaxman1306 (https://github.com/jaxman1306)",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"dependencies": {
 		"valenced.api": { "version": ">=1 <2" },
 		"discord": { "version": "*" }

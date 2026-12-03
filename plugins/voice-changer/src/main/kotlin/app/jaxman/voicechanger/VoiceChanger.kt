@@ -40,6 +40,10 @@ private object State {
     @Volatile var toastedRead = false
     @Volatile var context: Context? = null
     @Volatile var lastError: String? = null
+    val created = AtomicLong(0)
+    @Volatile var toastedCreate = false
+    @Volatile var toastedCall = false
+    @Volatile var probes: String = "none"
     var phase = 0.0
 }
 
@@ -144,9 +148,44 @@ val voiceChanger = plugin {
     start {
         log.i("Voice Changer ${manifest.version} loading in ${appInfo.packageName}")
 
+        // Which Java audio classes does this Discord build contain?
+        val probes = listOf(
+            "org.webrtc.audio.WebRtcAudioRecord",
+            "org.webrtc.voiceengine.WebRtcAudioRecord",
+            "co.discord.media_engine.Connection",
+            "com.discord.media.engine.MediaEngine",
+        ).associateWith { name -> runCatching { Class.forName(name, false, classLoader) }.isSuccess }
+        State.probes = probes.filterValues { it }.keys.joinToString { it.substringAfterLast('.') }.ifEmpty { "none" }
+        log.i("Voice Changer class probes: $probes")
+
         withAppActivity { activity ->
             State.context = activity.applicationContext
+            toast("Voice Changer ${manifest.version} loaded. Audio classes found: ${State.probes}")
         }
+
+        // Fires when any app code creates a mic recorder.
+        hooks += XposedBridge.hookAllConstructors(AudioRecord::class.java, object : XC_MethodHook() {
+            override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                State.created.incrementAndGet()
+                if (!State.toastedCreate) {
+                    State.toastedCreate = true
+                    toast("Voice Changer: mic recorder created (Java AudioRecord)")
+                }
+            }
+        })
+
+        // Fires when Discord switches the phone into call mode, which proves we're in a call.
+        hooks += XposedBridge.hookAllMethods(android.media.AudioManager::class.java, "setMode", object : XC_MethodHook() {
+            override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                val mode = param.args.getOrNull(0) as? Int ?: return
+                if (mode == android.media.AudioManager.MODE_IN_COMMUNICATION && !State.toastedCall) {
+                    State.toastedCall = true
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        toast("Voice Changer: call detected. Recorders: ${State.created.get()}, reads: ${State.reads.get()}")
+                    }, 4000)
+                }
+            }
+        })
 
         hooks += XposedBridge.hookAllMethods(AudioRecord::class.java, "startRecording", object : XC_MethodHook() {
             override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
@@ -179,6 +218,8 @@ val voiceChanger = plugin {
         registerNativeMethod("${manifest.id}.status") { _ ->
             mapOf(
                 "hooks" to hooks.size.toString(),
+                "created" to State.created.get().toString(),
+                "probes" to State.probes,
                 "starts" to State.starts.get().toString(),
                 "reads" to State.reads.get().toString(),
                 "processed" to State.processed.get().toString(),
