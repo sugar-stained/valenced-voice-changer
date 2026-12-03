@@ -297,6 +297,49 @@ object VoicePanel {
     private fun subtitleFor(s: VoiceState): String =
         if (s.hasExtras) "+ " + s.extrasText() else "Turn the dial, or tap a name"
 
+    /** The bigger dial with the extra voices. [onChange] refreshes the main sheet. */
+    private fun openMoreDial(act: Activity, onChange: () -> Unit) {
+        val muted = Color.parseColor("#9A9CA3")
+        val title = TextView(act).apply {
+            textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            text = titleFor(state)
+        }
+        val subtitle = TextView(act).apply {
+            text = "More voices"
+            textSize = 13f; setTextColor(muted); gravity = Gravity.CENTER
+            setPadding(0, dp(act, 3f), 0, dp(act, 6f))
+        }
+        lateinit var d: Dialog
+        val big = DialView(act, MORE_DIAL, state.preset, "Back", big = true,
+            onPick = { index ->
+                update(state.copy(preset = index))
+                title.text = titleFor(state)
+                onChange()
+            },
+            onCenter = { d.dismiss() },
+        )
+        val column = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(act, 12f), dp(act, 20f), dp(act, 12f), dp(act, 16f))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0E1015"))
+                cornerRadius = dp(act, 22f).toFloat()
+            }
+            addView(title)
+            addView(subtitle)
+            addView(big, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        d = Dialog(act).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setContentView(column)
+            setCanceledOnTouchOutside(true)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        d.show()
+        d.window?.setLayout(minOf((act.resources.displayMetrics.widthPixels * 0.95f).toInt(), dp(act, 420f)), ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
     @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
     fun openSheet(act: Activity) {
         if (dialog?.isShowing == true) return
@@ -321,14 +364,15 @@ object VoicePanel {
             title.text = titleFor(s)
             subtitle.text = subtitleFor(s)
             dial.select(s.preset)
+            dial.knobLit = s.preset != 0 && MAIN_DIAL.none { it.first == s.preset }
             controls.forEach { it(s) }
             syncing = false
         }
 
-        dial = DialView(act, state.preset) { index ->
-            update(state.copy(preset = index))
-            refresh(state)
-        }
+        dial = DialView(act, MAIN_DIAL, state.preset, "More", big = false,
+            onPick = { index -> update(state.copy(preset = index)); refresh(state) },
+            onCenter = { openMoreDial(act) { refresh(state) } },
+        )
 
         fun slider(name: String, max: Int, toProgress: (VoiceState) -> Int, fmt: (Int) -> String,
                    apply: (VoiceState, Int) -> VoiceState): View {
@@ -365,9 +409,10 @@ object VoicePanel {
         val pitch = slider("Pitch tweak", 48, { ((it.pitchTweak + 12f) * 2f).roundToInt() },
             { p -> val st = p / 2f - 12f; if (st == 0f) "0" else (if (st > 0) "+" else "") + "%.1f".format(st) },
             { s, p -> s.copy(pitchTweak = p / 2f - 12f) })
-        val formant = slider("Formant (throat size)", 80, { (it.formantTweak + 40f).roundToInt() },
-            { p -> val v = p - 40; if (v == 0) "0" else (if (v > 0) "+" else "") + "$v%" },
-            { s, p -> s.copy(formantTweak = (p - 40).toFloat()) })
+        // Voice size: right = sounds like a bigger person, left = smaller. Pitch stays the same.
+        val formant = slider("Voice size", 80, { (40f - it.formantTweak).roundToInt() },
+            { p -> val v = p - 40; when { v == 0 -> "normal"; v > 0 -> "bigger $v%"; else -> "smaller ${-v}%" } },
+            { s, p -> s.copy(formantTweak = (40 - p).toFloat()) })
         val distortion = slider("Distortion", 100, { (it.distortion * 100).roundToInt() }, { "$it%" },
             { s, p -> s.copy(distortion = p / 100f) })
         val volume = slider("Volume", 40, { (it.volume * 20).roundToInt() }, { "${it * 5}%" },
@@ -390,7 +435,7 @@ object VoicePanel {
         val hear = Switch(act).apply {
             text = "Hear yourself (headphones)"
             textSize = 13f
-            setTextColor(muted)
+            setTextColor(Color.WHITE)
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             trackTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
@@ -559,18 +604,37 @@ object VoicePanel {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
 
+        // Fine-tune: sliders and Add robot, folded away until you want them.
+        val fine = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(pitch)
+            addView(formant)
+            addView(distortion)
+            addView(volume)
+            addView(robot)
+            visibility = if (state.hasExtras) View.VISIBLE else View.GONE
+        }
+        val fineHeader = TextView(act).apply {
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, dp(act, 12f), 0, dp(act, 2f))
+            fun label() { text = (if (fine.visibility == View.VISIBLE) "Fine-tune  ▾" else "Fine-tune  ▸") }
+            label()
+            setOnClickListener {
+                fine.visibility = if (fine.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                label()
+            }
+        }
+
         val column = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, dp(act, 18f), pad, dp(act, 16f))
             addView(title)
             addView(subtitle)
             addView(dial, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(pitch)
-            addView(formant)
-            addView(distortion)
-            addView(volume)
-            addView(robot)
             addView(hear)
+            addView(fineHeader)
+            addView(fine)
             addView(myPresets)
             addView(buttons)
         }

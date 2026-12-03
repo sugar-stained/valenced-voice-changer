@@ -171,3 +171,78 @@ static inline float wt_run(Walkie *w, float x, int rate) {
     }
     return y;
 }
+
+// ------------------------------------------------------------------ Demon, Alien, Glitch, Megaphone
+
+#define FLAVOR_DEMON 8
+#define FLAVOR_ALIEN 9
+#define FLAVOR_GLITCH 10
+#define FLAVOR_MEGAPHONE 11
+
+/** Alien: metallic ring mod at a high carrier, blended with a fast warble. */
+typedef struct { double phase, lfo; float delay[1024]; int pos; } Alien;
+
+static inline float alien_run(Alien *a, float x, int rate) {
+    a->delay[a->pos] = x;
+    a->lfo += 2.0 * M_PI * 7.0 / rate;
+    if (a->lfo > 2 * M_PI) a->lfo -= 2 * M_PI;
+    float d = (0.003f + 0.0012f * (float)sin(a->lfo)) * rate;
+    float rp = (float)a->pos - d;
+    while (rp < 0) rp += 1024;
+    int i0 = (int)rp; float fr = rp - (float)i0;
+    float w = a->delay[i0 & 1023] * (1 - fr) + a->delay[(i0 + 1) & 1023] * fr;
+    a->pos = (a->pos + 1) & 1023;
+    a->phase += 2.0 * M_PI * 430.0 / rate;
+    if (a->phase > 2 * M_PI) a->phase -= 2 * M_PI;
+    return w * 0.55f + w * (float)sin(a->phase) * 0.75f;
+}
+
+/** Glitch: every so often, repeat a short chunk a few times or crush it, like a lagging call. */
+#define GL_BUF 32768
+typedef struct {
+    float buf[GL_BUF];
+    int w;
+    int mode;         // 0 = pass, 1 = stutter, 2 = crush
+    int left;         // samples left in this glitch
+    int loopStart, loopLen, loopPos;
+    float held; int hold, holdLen;
+    unsigned int seed;
+} Glitch;
+
+static inline float gl_rand(Glitch *g) {
+    g->seed = g->seed * 1664525u + 1013904223u;
+    return (float)(g->seed >> 8) / 16777216.0f;
+}
+
+static inline float glitch_run(Glitch *g, float x, int rate) {
+    if (g->seed == 0) g->seed = 31337u;
+    g->buf[g->w] = x;
+    g->w = (g->w + 1) & (GL_BUF - 1);
+    if (g->left <= 0) {
+        g->mode = 0;
+        // About 1.5 glitches per second.
+        if (gl_rand(g) < 1.5f / rate) {
+            if (gl_rand(g) < 0.6f) {
+                g->mode = 1;
+                g->loopLen = (int)(rate * (0.04f + gl_rand(g) * 0.08f));
+                if (g->loopLen > GL_BUF / 2) g->loopLen = GL_BUF / 2;
+                g->loopStart = (g->w - g->loopLen) & (GL_BUF - 1);
+                g->loopPos = 0;
+                g->left = g->loopLen * (2 + (int)(gl_rand(g) * 3));
+            } else {
+                g->mode = 2;
+                g->holdLen = 4 + (int)(gl_rand(g) * 12);
+                g->left = (int)(rate * (0.08f + gl_rand(g) * 0.15f));
+            }
+        }
+    }
+    if (g->mode == 0) return x;
+    g->left--;
+    if (g->mode == 1) {
+        float y = g->buf[(g->loopStart + g->loopPos) & (GL_BUF - 1)];
+        if (++g->loopPos >= g->loopLen) g->loopPos = 0;
+        return y;
+    }
+    if (g->hold-- <= 0) { g->held = floorf(x * 12.0f) / 12.0f; g->hold = g->holdLen; }
+    return g->held;
+}

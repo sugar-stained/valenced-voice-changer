@@ -109,6 +109,8 @@ typedef struct {
     Cave cave;
     Underwater uw;
     Walkie wt;
+    Alien alien;
+    Glitch glitch;
     Biquad breathHp;
     float breathEnv;
     unsigned int seed;
@@ -182,6 +184,21 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_peak(&t[2], r, 1650, 1.5, -6.0);
             bq_peak(&t[3], r, 2500, 1.5, 4.0);
             bq_lowpass(&v->ch[c].f[2], r, 5500, 0.7);
+        } else if (p.flavor == FLAVOR_DEMON) {
+            bq_shelf(&t[0], r, 140, 6.0, 0);       // huge low end
+            bq_peak(&t[1], r, 2500, 1.0, -3.0);
+            bq_peak(&t[2], r, 600, 1.0, 2.0);       // grit
+            bq_lowpass(&t[3], r, 6500, 0.7);
+        } else if (p.flavor == FLAVOR_ALIEN) {
+            bq_highpass(&t[0], r, 200, 0.7);
+            bq_peak(&t[1], r, 3000, 1.2, 3.0);
+        } else if (p.flavor == FLAVOR_GLITCH) {
+            bq_highpass(&t[0], r, 90, 0.7);
+        } else if (p.flavor == FLAVOR_MEGAPHONE) {
+            bq_highpass(&t[0], r, 550, 0.9);
+            bq_highpass(&t[1], r, 550, 0.9);
+            bq_lowpass(&t[2], r, 3500, 0.9);
+            bq_peak(&t[3], r, 1200, 1.2, 6.0);
         } else if (p.flavor == FLAVOR_UNDERWATER) {
             bq_lowpass(&t[0], r, 650, 1.1);
             bq_lowpass(&t[1], r, 900, 0.7);
@@ -212,6 +229,10 @@ static void voice_configure(Voice *v, Params p, int rate) {
     if (p.flavor == FLAVOR_CAVE) { v->comp = 0.3f; v->gain = 1.0f; }
     if (p.flavor == FLAVOR_UNDERWATER) { v->comp = 0.3f; v->gain = 1.6f; }
     if (p.flavor == FLAVOR_WALKIE) { v->comp = 0.5f; v->gain = 1.3f; }
+    if (p.flavor == FLAVOR_DEMON) { v->comp = 0.5f; v->gain = 1.3f; }
+    if (p.flavor == FLAVOR_ALIEN) { v->comp = 0.4f; v->gain = 1.3f; }
+    if (p.flavor == FLAVOR_GLITCH) { v->comp = 0.3f; v->gain = 1.1f; }
+    if (p.flavor == FLAVOR_MEGAPHONE) { v->comp = 0.6f; v->gain = 1.2f; }
 }
 
 static inline float soft_clip(float x) {
@@ -276,6 +297,10 @@ static inline float voice_run(Voice *v, int c, float x) {
     if (v->p.flavor == FLAVOR_CAVE) y = cave_run(&ch->cave, y);
     else if (v->p.flavor == FLAVOR_UNDERWATER) y = uw_run(&ch->uw, y, v->rate);
     else if (v->p.flavor == FLAVOR_WALKIE) y = wt_run(&ch->wt, y, v->rate);
+    else if (v->p.flavor == FLAVOR_DEMON) y = tanhf(y * 2.2f) * 0.7f;
+    else if (v->p.flavor == FLAVOR_ALIEN) y = alien_run(&ch->alien, y, v->rate);
+    else if (v->p.flavor == FLAVOR_GLITCH) y = glitch_run(&ch->glitch, y, v->rate);
+    else if (v->p.flavor == FLAVOR_MEGAPHONE) y = tanhf(y * 7.0f) * 0.55f;
     if (v->p.breath > 0.005f) {
         // Airy noise that follows the loudness of the voice.
         float a = fabsf(y);

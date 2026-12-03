@@ -407,7 +407,7 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
-    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_WALKIE) ? flavor : 0;
+    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_MEGAPHONE) ? flavor : 0;
     p.formant = formant <= 0.01f ? 0.f : (formant < 0.5f ? 0.5f : (formant > 2.0f ? 2.0f : formant));
     p.breath = breath < 0 ? 0 : (breath > 1 ? 1 : breath);
     pthread_mutex_lock(&g_lock);

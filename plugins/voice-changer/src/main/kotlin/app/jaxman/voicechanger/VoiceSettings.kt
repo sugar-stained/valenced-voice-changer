@@ -17,28 +17,38 @@ data class VoiceSettings(
         flavor == 0 && formant == 0f && breath < 0.005f
 }
 
-/** A dial stop: a base voice at an angle (0 = right, 90 = up). */
+/** A base voice. Its place in PRESETS is saved in settings and share codes, so only ever append. */
 data class Preset(
     val label: String,
-    val angle: Float,
     val pitch: Float = 0f,
     val robot: Boolean = false,
-    val flavor: Int = 0, // 1 = high pitched (Annoying Orange tone), 2 = annoying (monotone), 3 = princess
+    val flavor: Int = 0,
     val formant: Float = 0f, // 0 = resonances follow the pitch (classic shifter)
     val breath: Float = 0f,
 )
 
-// Nine stops over the dial's 270 degree sweep.
 val PRESETS = listOf(
-    Preset("Off", 225f),
-    Preset("Deep", 191.25f, pitch = -5f),
-    Preset("Robot", 157.5f, robot = true),
-    Preset("Baby", 123.75f, pitch = 9.5f),
-    Preset("High pitched", 90f, pitch = 12f, flavor = 1),
-    Preset("Annoying", 56.25f, flavor = 2),
-    Preset("Cave", 22.5f, flavor = 5),
-    Preset("Underwater", -11.25f, flavor = 6),
-    Preset("Walkie talkie", -45f, flavor = 7),
+    Preset("Off"),                                           // 0
+    Preset("Deep", pitch = -5f),                             // 1
+    Preset("Robot", robot = true),                           // 2
+    Preset("Baby", pitch = 9.5f),                            // 3
+    Preset("High pitched", pitch = 12f, flavor = 1),         // 4
+    Preset("Annoying", flavor = 2),                          // 5
+    Preset("Cave", flavor = 5),                              // 6
+    Preset("Underwater", flavor = 6),                        // 7
+    Preset("Walkie talkie", flavor = 7),                     // 8
+    Preset("Demon", pitch = -9f, flavor = 8, formant = 0.82f), // 9
+    Preset("Alien", pitch = 3f, flavor = 9),                 // 10
+    Preset("Glitch", flavor = 10),                           // 11
+    Preset("Megaphone", flavor = 11),                        // 12
+)
+
+/** The main dial: (index into PRESETS, angle). */
+val MAIN_DIAL = listOf(0 to 225f, 1 to 171f, 2 to 117f, 3 to 63f, 4 to 9f, 5 to -45f)
+
+/** The bigger "More" dial. */
+val MORE_DIAL = listOf(
+    0 to 225f, 6 to 186.4f, 7 to 147.9f, 8 to 109.3f, 9 to 70.7f, 10 to 32.1f, 11 to -6.4f, 12 to -45f,
 )
 
 /**
@@ -51,7 +61,7 @@ data class VoiceState(
     val distortion: Float = 0f,
     val volume: Float = 1f,
     val robot: Boolean = false,
-    val formantTweak: Float = 0f, // percent, -40..+40: bigger or smaller sounding throat
+    val formantTweak: Float = 0f, // percent, -40..+40: negative = bigger-sounding person, positive = smaller
 ) {
     val base get() = PRESETS[preset.coerceIn(0, PRESETS.size - 1)]
 
@@ -78,7 +88,7 @@ data class VoiceState(
     fun extrasText(): String {
         val parts = mutableListOf<String>()
         if (abs(pitchTweak) > 0.01f) parts += "pitch " + (if (pitchTweak > 0) "+" else "") + fmt(pitchTweak)
-        if (abs(formantTweak) > 0.5f) parts += "formant " + (if (formantTweak > 0) "+" else "") + "${formantTweak.toInt()}%"
+        if (abs(formantTweak) > 0.5f) parts += (if (formantTweak < 0) "bigger " else "smaller ") + "${abs(formantTweak).toInt()}%"
         if (distortion > 0.005f) parts += "distortion ${(distortion * 100).toInt()}%"
         if (abs(volume - 1f) > 0.005f) parts += "volume ${(volume * 100).toInt()}%"
         if (robot && !base.robot) parts += "robot"
