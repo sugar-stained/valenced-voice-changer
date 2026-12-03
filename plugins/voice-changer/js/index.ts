@@ -7,7 +7,7 @@
  */
 
 import { callNativeMethod } from '@valenced/modules/native'
-import { getModuleWithImportedPath } from '@valenced/modules/finders'
+import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { instead } from '@valenced/patcher'
 
 const PATHS: Record<string, string> = {
