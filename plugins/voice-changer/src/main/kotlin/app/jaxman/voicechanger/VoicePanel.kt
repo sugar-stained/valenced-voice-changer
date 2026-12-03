@@ -126,7 +126,26 @@ object VoicePanel {
         dialog = null
     }
 
-    private fun currentBar(): View? = barRef?.get()?.takeIf { it.isAttachedToWindow && it.isShown && it.height > 0 }
+    private fun currentBar(): View? = barRef?.get()?.takeIf { it.isAttachedToWindow && fullyVisible(it) }
+
+    private val visibleRect = android.graphics.Rect()
+
+    /**
+     * True only when the whole view is on screen and not faded out. When you leave the call screen,
+     * Discord slides the call sheet down off the screen instead of removing it.
+     */
+    private fun fullyVisible(v: View): Boolean {
+        if (!v.isShown || v.height <= 0 || v.width <= 0) return false
+        if (!v.getGlobalVisibleRect(visibleRect)) return false
+        if (visibleRect.height() < v.height - 2 || visibleRect.width() < v.width * 0.9f) return false
+        var alpha = 1f
+        var p: View? = v
+        while (p != null) {
+            alpha *= p.alpha
+            p = p.parent as? View
+        }
+        return alpha > 0.6f
+    }
 
     private fun position(act: Activity, b: View) {
         var bar = currentBar()
@@ -181,7 +200,7 @@ object VoicePanel {
      */
     private fun isCallRow(hangup: View, screenWidth: Int): Boolean {
         val row = hangup.parent as? ViewGroup ?: return false
-        if (!row.isShown || row.width < screenWidth * 0.6f) return false
+        if (!fullyVisible(row) || row.width < screenWidth * 0.6f) return false
         val shown = (0 until row.childCount).map { row.getChildAt(it) }.filter { it.isShown && it.width > 0 }
         if (shown.size < 4) return false
         return shown.maxByOrNull { it.x + it.width } === hangup
