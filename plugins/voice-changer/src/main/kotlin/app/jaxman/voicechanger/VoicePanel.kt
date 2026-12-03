@@ -50,7 +50,8 @@ object VoicePanel {
         activityRef = WeakReference(activity)
         state = VoiceState.load(activity)
         Native.apply(settings)
-        AiVoice.setEnabled(activity, settings.flavor == AI_FLAVOR)
+        // AI Princess was removed: wipe its saved Fish key and voice ID from the phone.
+        activity.getSharedPreferences("jaxman.voicechanger.ai", 0).edit().clear().apply()
         if (inCall) activity.runOnUiThread { showButton() }
     }
 
@@ -72,10 +73,7 @@ object VoicePanel {
     private fun update(new: VoiceState) {
         state = new
         Native.apply(new.toSettings())
-        activityRef?.get()?.let {
-            new.save(it)
-            AiVoice.setEnabled(it, new.toSettings().flavor == AI_FLAVOR)
-        }
+        activityRef?.get()?.let { new.save(it) }
         button?.active = !new.toSettings().isOff
     }
 
@@ -340,49 +338,6 @@ object VoicePanel {
             robot.isEnabled = !s.base.robot // the Robot preset already has it
         }
 
-        // ---- AI Princess settings (Fish Audio), shown only when that voice is picked.
-        fun field(hintText: String, value: String, secret: Boolean) = android.widget.EditText(act).apply {
-            hint = hintText
-            setText(value)
-            setSingleLine()
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#6D6F78"))
-            if (secret) inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val keyField = field("Fish Audio API key", AiVoice.apiKey(act), true)
-        val voiceField = field("Fish voice ID", AiVoice.voiceId(act), false)
-        val aiStatus = TextView(act).apply { textSize = 12f; setTextColor(muted); setPadding(0, dp(act, 4f), 0, 0) }
-        val aiSave = TextView(act).apply {
-            text = "Save AI settings"
-            textSize = 13f; setTextColor(BLURPLE); setPadding(0, dp(act, 6f), 0, 0)
-            setOnClickListener {
-                AiVoice.saveSettings(act, keyField.text.toString(), voiceField.text.toString())
-                toast("AI settings saved")
-            }
-        }
-        val aiBox = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(act, 10f), 0, 0)
-            addView(TextView(act).apply {
-                text = "AI Princess uses Fish Audio: your mic is muted, what you say is re-spoken in your Fish voice " +
-                    "about 1–3 seconds later. Use headphones so it doesn't pick up the call. Make a voice on fish.audio, " +
-                    "then paste its ID and your API key here."
-                textSize = 12f; setTextColor(muted)
-            })
-            addView(keyField)
-            addView(voiceField)
-            addView(aiSave)
-            addView(aiStatus)
-        }
-        controls += { s -> aiBox.visibility = if (s.base.flavor == AI_FLAVOR) View.VISIBLE else View.GONE }
-        val statusTicker = object : Runnable {
-            override fun run() {
-                aiStatus.text = "v${AiVoice.version} · " + AiVoice.status
-                if (dialog?.isShowing == true) aiStatus.postDelayed(this, 500)
-            }
-        }
-
         // ---- My presets: saved combos as chips. Tap to use, hold to delete.
         val customs = CustomPresets.load(act)
         val chipRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
@@ -501,7 +456,6 @@ object VoicePanel {
             addView(distortion)
             addView(volume)
             addView(robot)
-            addView(aiBox)
             addView(myPresets)
             addView(buttons)
         }
@@ -524,7 +478,6 @@ object VoicePanel {
         }
         dialog = d
         d.show()
-        aiStatus.post(statusTicker)
         d.window?.setLayout(minOf((act.resources.displayMetrics.widthPixels * 0.84f).toInt(), dp(act, 340f)), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }

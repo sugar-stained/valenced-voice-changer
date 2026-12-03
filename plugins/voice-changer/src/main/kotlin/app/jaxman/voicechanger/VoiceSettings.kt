@@ -28,19 +28,16 @@ data class Preset(
     val breath: Float = 0f,
 )
 
-// Eight stops over the dial's 270 degree sweep.
+// Seven stops, 45 degrees apart over the dial's 270 degree sweep.
 val PRESETS = listOf(
     Preset("Off", 225f),
-    Preset("Deep", 186.4f, pitch = -5f),
-    Preset("Robot", 147.9f, robot = true),
-    Preset("Baby", 109.3f, pitch = 9.5f),
-    Preset("High pitched", 70.7f, pitch = 12f, flavor = 1),
-    Preset("Annoying", 32.1f, flavor = 2),
-    Preset("Princess", -6.4f, pitch = 8f, flavor = 3, formant = 1.18f, breath = 0.35f),
-    Preset("AI Princess", -45f, flavor = AI_FLAVOR),
+    Preset("Deep", 180f, pitch = -5f),
+    Preset("Robot", 135f, robot = true),
+    Preset("Baby", 90f, pitch = 9.5f),
+    Preset("High pitched", 45f, pitch = 12f, flavor = 1),
+    Preset("Annoying", 0f, flavor = 2),
+    Preset("Princess", -45f, pitch = 8f, flavor = 3, formant = 1.18f, breath = 0.35f),
 )
-
-const val AI_FLAVOR = 4
 
 /**
  * What the user picked: a base preset plus extras layered on top of it.
