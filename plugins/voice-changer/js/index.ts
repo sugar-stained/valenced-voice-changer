@@ -95,14 +95,15 @@ function SliderCard(props: {
 		D.Card,
 		null,
 		h(
-			D.Stack,
-			{ spacing: 6 },
-			h(
-				ReactNative.View,
-				{ style: { flexDirection: 'row', justifyContent: 'space-between' } },
-				h(D.Text, { variant: 'text-md/medium' }, props.label),
-				h(D.Text, { variant: 'text-md/normal', color: 'text-muted' }, props.valueText),
-			),
+			ReactNative.View,
+			{ style: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' } },
+			h(D.Text, { variant: 'text-md/medium' }, props.label),
+			h(D.Text, { variant: 'text-md/normal', color: 'text-muted' }, props.valueText),
+		),
+		// The slider gets its own row so its knob never sits on the label.
+		h(
+			ReactNative.View,
+			{ style: { marginTop: 12, height: 36, justifyContent: 'center' } },
 			h(D.Slider, {
 				value: props.value,
 				minimumValue: props.min,
@@ -127,31 +128,17 @@ const Sheet = (title: string, subtitle: string | undefined, ...children: any[]) 
 function MainSheet() {
 	const [s, refresh] = useVc()
 	if (!s) return Sheet('Voice changer', 'Not ready yet. Join a call and try again.')
-	const inMain = s.main.includes(s.preset)
-	const moreName = s.more.includes(s.preset) && s.preset !== 0 ? s.voices[s.preset] : undefined
 	return Sheet(
 		'Voice changer',
 		s.extras ? `${s.title} · ${s.extras}` : s.title,
 		h(
-			D.TableRadioGroup,
-			{
-				title: 'Voice',
-				value: inMain ? s.preset : -1,
-				onChange: (v: number) => {
-					call('setPreset', [v])
-					refresh()
-				},
-			},
-			...s.main.map(i => h(D.TableRadioRow, { key: `v${i}`, label: s.voices[i], value: i })),
-		),
-		h(
 			D.TableRowGroup,
 			null,
 			h(D.TableRow, {
-				label: 'More voices',
-				subLabel: moreName ? `Using ${moreName}` : 'Cave, Underwater, Walkie talkie, Demon, Alien, Glitch, Megaphone',
+				label: 'Voice',
+				subLabel: s.preset === 0 ? 'Off' : s.voices[s.preset],
 				arrow: true,
-				onPress: () => open(MoreSheet, 'voice-changer-more'),
+				onPress: () => open(VoiceSheet, 'voice-changer-voices'),
 			}),
 			h(D.TableSwitchRow, {
 				label: 'Hear yourself',
@@ -169,7 +156,7 @@ function MainSheet() {
 			null,
 			h(D.TableRow, {
 				label: 'Fine-tune',
-				subLabel: 'Pitch, voice size, distortion, volume, robot',
+				subLabel: s.extras || 'Pitch, voice size, distortion, volume, robot',
 				arrow: true,
 				onPress: () => open(FineTuneSheet, 'voice-changer-fine'),
 			}),
@@ -197,23 +184,27 @@ function MainSheet() {
 	)
 }
 
-function MoreSheet() {
+/** Every voice, in two Discord radio lists. */
+function VoiceSheet() {
 	const [s, refresh] = useVc()
-	if (!s) return Sheet('More voices', undefined)
+	if (!s) return Sheet('Voice', undefined)
+	const pick = (v: number) => {
+		call('setPreset', [v])
+		refresh()
+	}
+	const more = s.more.filter(i => i !== 0)
 	return Sheet(
-		'More voices',
-		s.title,
+		'Voice',
+		s.extras ? `${s.title} · ${s.extras}` : s.title,
 		h(
 			D.TableRadioGroup,
-			{
-				title: 'Voice',
-				value: s.more.includes(s.preset) ? s.preset : -1,
-				onChange: (v: number) => {
-					call('setPreset', [v])
-					refresh()
-				},
-			},
-			...s.more.map(i => h(D.TableRadioRow, { key: `m${i}`, label: s.voices[i], value: i })),
+			{ title: 'Voices', value: s.main.includes(s.preset) ? s.preset : -1, onChange: pick },
+			...s.main.map(i => h(D.TableRadioRow, { key: `v${i}`, label: s.voices[i], value: i })),
+		),
+		h(
+			D.TableRadioGroup,
+			{ title: 'More voices', value: more.includes(s.preset) ? s.preset : -1, onChange: pick },
+			...more.map(i => h(D.TableRadioRow, { key: `m${i}`, label: s.voices[i], value: i })),
 		),
 	)
 }
