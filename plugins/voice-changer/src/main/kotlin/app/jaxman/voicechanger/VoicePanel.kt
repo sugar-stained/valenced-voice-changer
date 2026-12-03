@@ -204,16 +204,16 @@ object VoicePanel {
     @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
     fun openSheet(act: Activity) {
         if (dialog?.isShowing == true) return
-        val pad = dp(act, 20f)
+        val pad = dp(act, 18f)
         val muted = Color.parseColor("#9A9CA3")
 
         val title = TextView(act).apply {
-            textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(act).apply {
-            textSize = 15f; setTextColor(muted); gravity = Gravity.CENTER
-            setPadding(0, dp(act, 6f), 0, dp(act, 4f))
+            textSize = 13f; setTextColor(muted); gravity = Gravity.CENTER
+            setPadding(0, dp(act, 3f), 0, dp(act, 2f))
         }
 
         lateinit var dial: DialView
@@ -236,8 +236,8 @@ object VoicePanel {
 
         fun slider(name: String, max: Int, toProgress: (VoiceState) -> Int, fmt: (Int) -> String,
                    apply: (VoiceState, Int) -> VoiceState): View {
-            val value = TextView(act).apply { textSize = 15f; setTextColor(Color.WHITE) }
-            val label = TextView(act).apply { text = name; textSize = 15f; setTextColor(muted) }
+            val value = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE) }
+            val label = TextView(act).apply { text = name; textSize = 13f; setTextColor(muted) }
             val head = LinearLayout(act).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -260,7 +260,7 @@ object VoicePanel {
             controls += { s -> bar.progress = toProgress(s); value.text = fmt(bar.progress) }
             return LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(act, 10f), 0, 0)
+                setPadding(0, dp(act, 4f), 0, 0)
                 addView(head)
                 addView(bar)
             }
@@ -276,14 +276,14 @@ object VoicePanel {
 
         val robot = Switch(act).apply {
             text = "Add robot"
-            textSize = 15f
+            textSize = 13f
             setTextColor(muted)
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             trackTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(BLURPLE, Color.parseColor("#3A3C43")),
             )
-            setPadding(0, dp(act, 14f), 0, 0)
+            setPadding(0, dp(act, 6f), 0, 0)
             setOnCheckedChangeListener { _, checked ->
                 if (!syncing) { update(state.copy(robot = checked)); refresh(state) }
             }
@@ -293,16 +293,30 @@ object VoicePanel {
             robot.isEnabled = !s.base.robot // the Robot preset already has it
         }
 
-        val reset = TextView(act).apply {
-            text = "Clear extras"
-            textSize = 15f; setTextColor(BLURPLE); gravity = Gravity.CENTER
-            setPadding(0, dp(act, 18f), 0, dp(act, 4f))
-            setOnClickListener { update(VoiceState(preset = state.preset)); refresh(state) }
+        fun pill(label: String, filled: Boolean, onClick: () -> Unit) = TextView(act).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(act, 9f), 0, dp(act, 9f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(act, 10f).toFloat()
+                setColor(if (filled) BLURPLE else Color.parseColor("#24262C"))
+            }
+            setOnClickListener { onClick() }
+        }
+        val buttons = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(act, 12f), 0, 0)
+            val clear = pill("Clear extras", false) { update(VoiceState(preset = state.preset)); refresh(state) }
+            val normal = pill("Set to normal", true) { update(VoiceState()); refresh(state) }
+            addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(act, 6f) })
+            addView(normal, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(act, 6f) })
         }
 
         val column = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(act, 26f), pad, pad)
+            setPadding(pad, dp(act, 18f), pad, dp(act, 16f))
             addView(title)
             addView(subtitle)
             addView(dial, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -310,12 +324,12 @@ object VoicePanel {
             addView(distortion)
             addView(volume)
             addView(robot)
-            addView(reset)
+            addView(buttons)
         }
         val content = ScrollView(act).apply {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0E1015"))
-                cornerRadius = dp(act, 24f).toFloat()
+                cornerRadius = dp(act, 20f).toFloat()
             }
             addView(column)
         }
@@ -331,6 +345,6 @@ object VoicePanel {
         }
         dialog = d
         d.show()
-        d.window?.setLayout((act.resources.displayMetrics.widthPixels * 0.94f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.window?.setLayout(minOf((act.resources.displayMetrics.widthPixels * 0.84f).toInt(), dp(act, 340f)), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }

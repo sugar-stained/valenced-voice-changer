@@ -32,19 +32,19 @@ class DialView(context: Context, initial: Int, private val onPick: (Int) -> Unit
         color = Color.parseColor("#55575E"); style = Paint.Style.STROKE; strokeWidth = dp(1.2f)
     }
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#80848E"); strokeWidth = dp(3f); strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#80848E"); strokeWidth = dp(2.5f); strokeCap = Paint.Cap.ROUND
     }
     private val tickOn = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; strokeWidth = dp(5f); strokeCap = Paint.Cap.ROUND
+        color = Color.WHITE; strokeWidth = dp(4f); strokeCap = Paint.Cap.ROUND
     }
     private val pointer = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#5865F2"); strokeWidth = dp(7f); strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#5865F2"); strokeWidth = dp(5.5f); strokeCap = Paint.Cap.ROUND
     }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9A9CA3"); textSize = dp(17f); textAlign = Paint.Align.CENTER
+        color = Color.parseColor("#9A9CA3"); textSize = dp(14f); textAlign = Paint.Align.CENTER
     }
     private val labelOn = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = dp(19f); textAlign = Paint.Align.CENTER
+        color = Color.WHITE; textSize = dp(15.5f); textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
@@ -60,7 +60,8 @@ class DialView(context: Context, initial: Int, private val onPick: (Int) -> Unit
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, w)
+        val size = minOf(w, dp(250f).toInt())
+        setMeasuredDimension(w, size)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
