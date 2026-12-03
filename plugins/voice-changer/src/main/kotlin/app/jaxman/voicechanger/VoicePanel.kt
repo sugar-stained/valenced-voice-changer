@@ -378,7 +378,7 @@ object VoicePanel {
         controls += { s -> aiBox.visibility = if (s.base.flavor == AI_FLAVOR) View.VISIBLE else View.GONE }
         val statusTicker = object : Runnable {
             override fun run() {
-                aiStatus.text = "Status: " + AiVoice.status
+                aiStatus.text = "v${AiVoice.version} · " + AiVoice.status
                 if (dialog?.isShowing == true) aiStatus.postDelayed(this, 500)
             }
         }

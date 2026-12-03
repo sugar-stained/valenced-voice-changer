@@ -21,19 +21,42 @@ import java.util.concurrent.TimeUnit
 object PhoneAsr {
     private val main = Handler(Looper.getMainLooper())
 
-    fun available(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT >= 33 && runCatching { SpeechRecognizer.isRecognitionAvailable(ctx) }.getOrDefault(false)
+    // Discord's app doesn't declare that it uses speech services, so Android may hide them from
+    // "is it available?" checks. Instead we just try each way to reach one.
+    private const val GOOGLE = "com.google.android.googlequicksearchbox/com.google.android.voicesearch.serviceapi.GoogleRecognitionService"
+    @Volatile private var working = -1 // index of the way that worked last time
+
+    fun available(): Boolean = Build.VERSION.SDK_INT >= 33
+
+    /** Tries on-device, then Google by name, then the default recognizer. */
+    fun transcribe(ctx: Context, pcm16: ByteArray, rate: Int): String {
+        if (Build.VERSION.SDK_INT < 33) error("phone speech recognition needs Android 13+ (this phone is ${Build.VERSION.SDK_INT})")
+        val ways = listOf("on-device", "Google", "default")
+        val order = if (working >= 0) listOf(working) + ways.indices.filter { it != working } else ways.indices.toList()
+        val errors = mutableListOf<String>()
+        for (i in order) {
+            val r = runCatching { attempt(ctx, i, pcm16, rate) }
+            if (r.isSuccess) { working = i; return r.getOrThrow() }
+            errors += "${ways[i]}: ${r.exceptionOrNull()?.message}"
+        }
+        error("phone recognizer failed (" + errors.joinToString("; ") + ")")
+    }
+
+    private fun create(ctx: Context, way: Int): SpeechRecognizer = when (way) {
+        0 -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        1 -> SpeechRecognizer.createSpeechRecognizer(ctx, android.content.ComponentName.unflattenFromString(GOOGLE))
+        else -> SpeechRecognizer.createSpeechRecognizer(ctx)
+    }
 
     /** Blocking. Returns the text, "" if nothing was understood. Throws if the recognizer fails. */
-    fun transcribe(ctx: Context, pcm16: ByteArray, rate: Int): String {
-        if (Build.VERSION.SDK_INT < 33) error("phone speech recognition needs Android 13+")
+    private fun attempt(ctx: Context, way: Int, pcm16: ByteArray, rate: Int): String {
         val done = CountDownLatch(1)
         var text = ""
         var failure: String? = null
 
         main.post {
-            val rec = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx) }.getOrElse {
-                failure = "recognizer unavailable"; done.countDown(); return@post
+            val rec = runCatching { create(ctx, way) }.getOrElse {
+                failure = "can't create (${it.javaClass.simpleName})"; done.countDown(); return@post
             }
             val pipe = ParcelFileDescriptor.createPipe()
             rec.setRecognitionListener(object : RecognitionListener {
@@ -43,7 +66,7 @@ object PhoneAsr {
                 }
                 override fun onError(error: Int) {
                     // 7 = no match: nothing understood, not a real failure.
-                    if (error != SpeechRecognizer.ERROR_NO_MATCH) failure = "phone recognizer error $error"
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH) failure = "error $error"
                     rec.destroy(); done.countDown()
                 }
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -62,7 +85,9 @@ object PhoneAsr {
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
-            rec.startListening(intent)
+            runCatching { rec.startListening(intent) }.onFailure {
+                failure = "can't start (${it.javaClass.simpleName})"; rec.destroy(); done.countDown(); return@post
+            }
             pipe[0].close()
 
             // Feed the sentence, then a second of silence so it knows we're done.
@@ -76,7 +101,7 @@ object PhoneAsr {
             }.start()
         }
 
-        if (!done.await(20, TimeUnit.SECONDS)) error("phone recognizer timed out")
+        if (!done.await(15, TimeUnit.SECONDS)) error("timed out")
         failure?.let { error(it) }
         return text
     }

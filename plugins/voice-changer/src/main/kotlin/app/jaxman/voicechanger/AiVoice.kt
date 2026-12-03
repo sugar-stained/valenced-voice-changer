@@ -23,6 +23,7 @@ object AiVoice {
 
     @Volatile var status: String = "Off"
         private set
+    var version: String = "?"
     @Volatile private var running = false
     private var thread: Thread? = null
     private val network = Executors.newSingleThreadExecutor()
@@ -128,12 +129,15 @@ object AiVoice {
 
     /** Phone recognizer first (free), Fish speech-to-text if the phone can't. */
     private fun toText(ctx: Context, key: String, audio16k: FloatArray): String {
-        if (PhoneAsr.available(ctx)) {
+        var phoneError = ""
+        if (PhoneAsr.available()) {
             val phone = runCatching { PhoneAsr.transcribe(ctx, pcm16(audio16k), ASR_RATE) }
             phone.getOrNull()?.let { return it }
-            status = "Phone recognizer failed (${phone.exceptionOrNull()?.message}), trying Fish"
-        }
-        return transcribe(key, wav(audio16k, ASR_RATE))
+            phoneError = phone.exceptionOrNull()?.message ?: "unknown"
+            status = "$phoneError, trying Fish"
+        } else phoneError = "phone recognition needs Android 13+"
+        return runCatching { transcribe(key, wav(audio16k, ASR_RATE)) }
+            .getOrElse { throw IllegalStateException("$phoneError. Then Fish: ${it.message}") }
     }
 
     private fun transcribe(key: String, wavBytes: ByteArray): String {

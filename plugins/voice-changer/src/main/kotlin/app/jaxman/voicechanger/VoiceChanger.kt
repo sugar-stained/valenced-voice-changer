@@ -29,6 +29,7 @@ val voiceChanger = plugin {
         val result = if (lib.isFile) Native.loadAndInstall(lib.absolutePath) else "missing ${lib.path}"
         log.i("Voice Changer ${manifest.version}: native $result")
 
+        AiVoice.version = manifest.version.toString()
         withAppActivity { activity -> VoicePanel.attach(activity) }
 
         // Discord puts the phone in "communication" mode for the length of a call.
