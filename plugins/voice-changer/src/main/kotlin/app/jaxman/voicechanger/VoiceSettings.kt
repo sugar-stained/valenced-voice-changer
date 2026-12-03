@@ -28,14 +28,17 @@ data class Preset(
     val breath: Float = 0f,
 )
 
-// Six stops over the dial's 270 degree sweep.
+// Nine stops over the dial's 270 degree sweep.
 val PRESETS = listOf(
     Preset("Off", 225f),
-    Preset("Deep", 171f, pitch = -5f),
-    Preset("Robot", 117f, robot = true),
-    Preset("Baby", 63f, pitch = 9.5f),
-    Preset("High pitched", 9f, pitch = 12f, flavor = 1),
-    Preset("Annoying", -45f, flavor = 2),
+    Preset("Deep", 191.25f, pitch = -5f),
+    Preset("Robot", 157.5f, robot = true),
+    Preset("Baby", 123.75f, pitch = 9.5f),
+    Preset("High pitched", 90f, pitch = 12f, flavor = 1),
+    Preset("Annoying", 56.25f, flavor = 2),
+    Preset("Cave", 22.5f, flavor = 5),
+    Preset("Underwater", -11.25f, flavor = 6),
+    Preset("Walkie talkie", -45f, flavor = 7),
 )
 
 /**

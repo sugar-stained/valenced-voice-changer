@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "formant.h"
+#include "fx.h"
 
 #define PS_MAX 4096
 
@@ -105,6 +106,9 @@ typedef struct {
     float held;       // sample-and-hold for the digital tone
     int holdCount;
     Formant fm;
+    Cave cave;
+    Underwater uw;
+    Walkie wt;
     Biquad breathHp;
     float breathEnv;
     unsigned int seed;
@@ -136,6 +140,9 @@ static void voice_configure(Voice *v, Params p, int rate) {
             float win = (float)(rate * 0.030);
             v->ch[c].pitch.size = win > PS_MAX - 4 ? PS_MAX - 4 : win;
             fm_reset(&v->ch[c].fm);
+            cave_setup(&v->ch[c].cave, rate);
+            uw_setup(&v->ch[c].uw);
+            wt_setup(&v->ch[c].wt);
             v->ch[c].seed = 12345u + (unsigned)c * 777u;
         }
     }
@@ -175,6 +182,18 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_peak(&t[2], r, 1650, 1.5, -6.0);
             bq_peak(&t[3], r, 2500, 1.5, 4.0);
             bq_lowpass(&v->ch[c].f[2], r, 5500, 0.7);
+        } else if (p.flavor == FLAVOR_UNDERWATER) {
+            bq_lowpass(&t[0], r, 650, 1.1);
+            bq_lowpass(&t[1], r, 900, 0.7);
+            bq_peak(&t[2], r, 220, 0.8, 4.0);
+        } else if (p.flavor == FLAVOR_WALKIE) {
+            bq_highpass(&t[0], r, 450, 0.8);
+            bq_highpass(&t[1], r, 450, 0.8);
+            bq_lowpass(&t[2], r, 2800, 0.9);
+            bq_peak(&t[3], r, 1600, 1.0, 5.0);
+        } else if (p.flavor == FLAVOR_CAVE) {
+            bq_highpass(&t[0], r, 90, 0.7);
+            bq_lowpass(&t[1], r, 6000, 0.7);
         } else if (p.flavor == FLAVOR_PRINCESS) {
             // Sweet and airy: no boom, soft mids, gentle presence, sparkly top.
             bq_highpass(&t[0], r, 220, 0.7);
@@ -190,6 +209,9 @@ static void voice_configure(Voice *v, Params p, int rate) {
         }
     }
     if (p.flavor) { v->comp = 0.45f; v->gain = 1.35f; }
+    if (p.flavor == FLAVOR_CAVE) { v->comp = 0.3f; v->gain = 1.0f; }
+    if (p.flavor == FLAVOR_UNDERWATER) { v->comp = 0.3f; v->gain = 1.6f; }
+    if (p.flavor == FLAVOR_WALKIE) { v->comp = 0.5f; v->gain = 1.3f; }
 }
 
 static inline float soft_clip(float x) {
@@ -251,6 +273,9 @@ static inline float voice_run(Voice *v, int c, float x) {
         y = fm_run(&ch->fm, y, warp);
     }
     for (int i = 0; i < 4; i++) y = bq_run(&ch->tone[i], y);
+    if (v->p.flavor == FLAVOR_CAVE) y = cave_run(&ch->cave, y);
+    else if (v->p.flavor == FLAVOR_UNDERWATER) y = uw_run(&ch->uw, y, v->rate);
+    else if (v->p.flavor == FLAVOR_WALKIE) y = wt_run(&ch->wt, y, v->rate);
     if (v->p.breath > 0.005f) {
         // Airy noise that follows the loudness of the voice.
         float a = fabsf(y);

@@ -126,7 +126,34 @@ static void ai_process(Recorder *r, void *buf, SLuint32 size) {
     atomic_store(&g_injR, ir);
 }
 
+// ---------------------------------------------------------------- Hear yourself: processed audio for Kotlin to play
+#define MON_SIZE (1 << 16)
+static float g_mon[MON_SIZE];
+static atomic_uint g_monW = 0, g_monR = 0;
+static atomic_int g_monOn = 0;
+
+static void monitor_push(Recorder *r, void *buf, SLuint32 size) {
+    if (!atomic_load(&g_monOn)) return;
+    atomic_store(&g_aiRate, r->rate > 0 ? r->rate : 48000);
+    int ch = r->channels > 0 ? r->channels : 1;
+    int isF = r->isFloat && r->bits == 32;
+    SLuint32 n = isF ? size / 4 : size / 2;
+    unsigned w = atomic_load(&g_monW);
+    for (SLuint32 i = 0; i < n; i += ch) {
+        g_mon[w & (MON_SIZE - 1)] = isF ? ((float *)buf)[i] : ((int16_t *)buf)[i] / 32768.f;
+        w++;
+    }
+    atomic_store(&g_monW, w);
+}
+
+static void process_inner(Recorder *r, void *buf, SLuint32 size);
+
 static void process(Recorder *r, void *buf, SLuint32 size) {
+    process_inner(r, buf, size);
+    if (buf && size) monitor_push(r, buf, size);
+}
+
+static void process_inner(Recorder *r, void *buf, SLuint32 size) {
     if (buf == NULL || size == 0) return;
     int ver = atomic_load(&g_version);
     if (ver != r->version || !r->voice.ready) {
@@ -380,7 +407,7 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
-    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_AI) ? flavor : 0;
+    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_WALKIE) ? flavor : 0;
     p.formant = formant <= 0.01f ? 0.f : (formant < 0.5f ? 0.5f : (formant > 2.0f ? 2.0f : formant));
     p.breath = breath < 0 ? 0 : (breath > 1 ? 1 : breath);
     pthread_mutex_lock(&g_lock);
@@ -534,4 +561,28 @@ JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_injectPending(JNIEnv 
 JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_injectClear(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     atomic_store(&g_injR, atomic_load(&g_injW));
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setMonitor(JNIEnv *env, jclass cls, jboolean on) {
+    (void)env; (void)cls;
+    atomic_store(&g_monR, atomic_load(&g_monW));
+    atomic_store(&g_monOn, on ? 1 : 0);
+}
+
+/** Copies the newest processed mic audio (mono, at aiRate) into out. Drops old audio to stay live. */
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_readMonitor(JNIEnv *env, jclass cls, jfloatArray out,
+                                                                       jint maxBacklog) {
+    (void)cls;
+    jsize max = (*env)->GetArrayLength(env, out);
+    unsigned w = atomic_load(&g_monW), r = atomic_load(&g_monR);
+    if (w - r > (unsigned)maxBacklog) r = w - (unsigned)maxBacklog; // keep latency low
+    unsigned avail = w - r;
+    if ((jsize)avail > max) avail = (unsigned)max;
+    if (avail == 0) return 0;
+    jfloat *p = (*env)->GetFloatArrayElements(env, out, NULL);
+    if (!p) return 0;
+    for (unsigned i = 0; i < avail; i++) p[i] = g_mon[(r + i) & (MON_SIZE - 1)];
+    (*env)->ReleaseFloatArrayElements(env, out, p, 0);
+    atomic_store(&g_monR, r + avail);
+    return (jint)avail;
 }

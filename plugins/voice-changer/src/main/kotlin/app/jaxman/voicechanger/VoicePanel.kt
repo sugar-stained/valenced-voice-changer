@@ -33,6 +33,12 @@ object VoicePanel {
     private var inCall = false
     private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
 
+    // Slide/fade animation state
+    private var shown = false
+    private var slide = 0f          // extra x offset while sliding in/out
+    private var anim: android.animation.ValueAnimator? = null
+    private var lastX = 0f
+
     // Call bar tracking
     private var barRef: WeakReference<View>? = null
     private var lastSearch = 0L
@@ -67,6 +73,7 @@ object VoicePanel {
     fun setInCall(value: Boolean) {
         inCall = value
         val act = activityRef?.get() ?: return
+        if (!value) Monitor.setOn(act, false)
         act.runOnUiThread { if (value) showButton() else hideButton() }
     }
 
@@ -94,6 +101,8 @@ object VoicePanel {
             contentDescription = "Voice changer"
         }
         b.visibility = View.INVISIBLE
+        b.alpha = 0f
+        shown = false
         root.addView(b, FrameLayout.LayoutParams(size, size, Gravity.START or Gravity.TOP))
         button = b
 
@@ -131,6 +140,9 @@ object VoicePanel {
             (b.parent as? ViewGroup)?.removeView(b)
         }
         preDraw = null
+        anim?.cancel()
+        anim = null
+        shown = false
         button = null
         barRef = null
         dialog?.dismiss()
@@ -169,17 +181,59 @@ object VoicePanel {
         val root = b.parent as? View ?: return
         // Only show the button while Discord's call controls bar is on screen.
         if (bar == null) {
-            if (b.visibility != View.INVISIBLE) b.visibility = View.INVISIBLE
+            if (shown) animateOut(b)
             return
         }
-        if (b.visibility != View.VISIBLE) b.visibility = View.VISIBLE
         val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
         val loc = IntArray(2).also { bar.getLocationOnScreen(it) }
         val x = (loc[0] - rootLoc[0]).toFloat()
         val y = (loc[1] - rootLoc[1] - b.height - dp(act, 26f)).toFloat()
-        if (b.translationX != x) b.translationX = x
+        lastX = x
+        if (!shown) animateIn(b, x)
+        val tx = x + slide
+        if (b.translationX != tx) b.translationX = tx
         if (b.translationY != y) b.translationY = y
         (b as? VoiceIcon)?.let { if (it.round) it.round = false }
+    }
+
+    /** Slides out from the left edge of the screen while fading in. */
+    private fun animateIn(b: View, x: Float) {
+        shown = true
+        anim?.cancel()
+        b.visibility = View.VISIBLE
+        val start = -(x + b.width.coerceAtLeast(1))
+        anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                slide = start * (1f - t)
+                b.alpha = t
+                b.translationX = lastX + slide
+            }
+            start()
+        }
+    }
+
+    /** Slides back to the left edge while fading out. */
+    private fun animateOut(b: View) {
+        shown = false
+        anim?.cancel()
+        val end = -(lastX + b.width.coerceAtLeast(1))
+        val from = slide
+        val fromAlpha = b.alpha
+        anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220
+            interpolator = android.view.animation.AccelerateInterpolator(1.4f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                slide = from + (end - from) * t
+                b.alpha = fromAlpha * (1f - t)
+                b.translationX = lastX + slide
+                if (t >= 1f) b.visibility = View.INVISIBLE
+            }
+            start()
+        }
     }
 
     /** Finds the row holding Discord's hang-up button, by its accessibility label. */
@@ -333,6 +387,24 @@ object VoicePanel {
                 if (!syncing) { update(state.copy(robot = checked)); refresh(state) }
             }
         }
+        val hear = Switch(act).apply {
+            text = "Hear yourself (headphones)"
+            textSize = 13f
+            setTextColor(muted)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(BLURPLE, Color.parseColor("#3A3C43")),
+            )
+            setPadding(0, dp(act, 6f), 0, 0)
+            isChecked = Monitor.on
+            setOnCheckedChangeListener { sw, checked ->
+                if (!Monitor.setOn(act, checked)) {
+                    sw.isChecked = false
+                    toast("Plug in or connect headphones first, so your voice doesn't echo into the call.")
+                }
+            }
+        }
         controls += { s ->
             robot.isChecked = s.robot || s.base.robot
             robot.isEnabled = !s.base.robot // the Robot preset already has it
@@ -383,6 +455,40 @@ object VoicePanel {
                 .show()
         }
 
+        fun importCode() {
+            val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() }.getOrNull() ?: ""
+            val input = android.widget.EditText(act).apply {
+                hint = "Paste a VC1. code"
+                setSingleLine()
+                if (ShareCode.decode(clip) != null) setText(clip.trim())
+            }
+            val box = FrameLayout(act).apply {
+                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
+                addView(input)
+            }
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Import a voice")
+                .setView(box)
+                .setPositiveButton("Import") { _, _ ->
+                    val p = ShareCode.decode(input.text.toString())
+                    when {
+                        p == null -> toast("That's not a voice code. It should start with VC1.")
+                        customs.size >= CustomPresets.MAX && customs.none { it.name.equals(p.name, true) } ->
+                            toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
+                        else -> {
+                            customs.removeAll { it.name.equals(p.name, ignoreCase = true) }
+                            customs += p
+                            CustomPresets.save(act, customs)
+                            update(p.state); refresh(state)
+                            toast("Imported \"${p.name}\"")
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
         rebuildChips = {
             chipRow.removeAllViews()
             val gap = dp(act, 8f)
@@ -391,13 +497,19 @@ object VoicePanel {
                 v.setOnClickListener { update(c.state); refresh(state) }
                 v.setOnLongClickListener {
                     android.app.AlertDialog.Builder(act)
-                        .setTitle("Delete \"${c.name}\"?")
-                        .setPositiveButton("Delete") { _, _ ->
-                            customs.remove(c)
-                            CustomPresets.save(act, customs)
-                            rebuildChips()
+                        .setTitle(c.name)
+                        .setItems(arrayOf("Share code", "Delete")) { _, which ->
+                            if (which == 0) {
+                                val code = ShareCode.encode(c)
+                                val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Voice code", code))
+                                toast("Code copied. Paste it in chat so friends can import \"${c.name}\".")
+                            } else {
+                                customs.remove(c)
+                                CustomPresets.save(act, customs)
+                                rebuildChips()
+                            }
                         }
-                        .setNegativeButton("Cancel", null)
                         .show()
                     true
                 }
@@ -405,7 +517,10 @@ object VoicePanel {
             }
             val add = chip("+ Save", false, dashed = true)
             add.setOnClickListener { saveCurrent() }
-            chipRow.addView(add)
+            chipRow.addView(add, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
+            val imp = chip("Import", false, dashed = true)
+            imp.setOnClickListener { importCode() }
+            chipRow.addView(imp)
         }
         controls += { _ -> rebuildChips() }
 
@@ -455,6 +570,7 @@ object VoicePanel {
             addView(distortion)
             addView(volume)
             addView(robot)
+            addView(hear)
             addView(myPresets)
             addView(buttons)
         }
