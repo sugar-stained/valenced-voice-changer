@@ -113,7 +113,7 @@ object AiVoice {
         }
         try {
             status = "Thinking"
-            val text = transcribe(key, wav(resample(audio, rate, ASR_RATE), ASR_RATE))
+            val text = toText(ctx, key, resample(audio, rate, ASR_RATE))
                 .replace(Regex("<\\|[^|]*\\|>"), "")
                 .replace(Regex("\\[[^\\]]*\\]"), "")
                 .trim()
@@ -122,8 +122,18 @@ object AiVoice {
             synthesize(key, voice, text, rate)
             status = "Listening"
         } catch (t: Throwable) {
-            status = "Error: ${t.message ?: t.javaClass.simpleName}".take(140)
+            status = "Error: ${t.message ?: t.javaClass.simpleName}".take(400)
         }
+    }
+
+    /** Phone recognizer first (free), Fish speech-to-text if the phone can't. */
+    private fun toText(ctx: Context, key: String, audio16k: FloatArray): String {
+        if (PhoneAsr.available(ctx)) {
+            val phone = runCatching { PhoneAsr.transcribe(ctx, pcm16(audio16k), ASR_RATE) }
+            phone.getOrNull()?.let { return it }
+            status = "Phone recognizer failed (${phone.exceptionOrNull()?.message}), trying Fish"
+        }
+        return transcribe(key, wav(audio16k, ASR_RATE))
     }
 
     private fun transcribe(key: String, wavBytes: ByteArray): String {
@@ -159,6 +169,7 @@ object AiVoice {
             readTimeout = 60000
             setRequestProperty("Authorization", "Bearer $key")
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("model", "s2.1-pro-free") // Fish's free voice model
         }
         val req = JSONObject()
             .put("text", text)
@@ -209,7 +220,7 @@ object AiVoice {
     }
 
     private fun errorMessage(body: String): String =
-        runCatching { JSONObject(body).let { it.optString("message", it.optString("reason", "")) } }.getOrDefault("").take(80)
+        runCatching { JSONObject(body).let { it.optString("message", it.optString("reason", "")) } }.getOrDefault("").take(300)
 
     // ---- audio helpers
 
@@ -227,13 +238,18 @@ object AiVoice {
         return out
     }
 
-    private fun wav(x: FloatArray, rate: Int): ByteArray {
+    private fun pcm16(x: FloatArray): ByteArray {
         val data = ByteArray(x.size * 2)
         for (i in x.indices) {
             val s = (x[i].coerceIn(-1f, 1f) * 32767f).toInt()
             data[i * 2] = (s and 0xFF).toByte()
             data[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
         }
+        return data
+    }
+
+    private fun wav(x: FloatArray, rate: Int): ByteArray {
+        val data = pcm16(x)
         val out = ByteArrayOutputStream(data.size + 44)
         fun int(v: Int) { out.write(v and 0xFF); out.write((v shr 8) and 0xFF); out.write((v shr 16) and 0xFF); out.write((v shr 24) and 0xFF) }
         fun short(v: Int) { out.write(v and 0xFF); out.write((v shr 8) and 0xFF) }
