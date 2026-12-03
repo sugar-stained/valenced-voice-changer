@@ -2,7 +2,6 @@ package app.jaxman.voicechanger
 
 import android.app.Activity
 import android.content.Intent
-import android.widget.Toast
 import java.lang.ref.WeakReference
 
 /**
@@ -33,11 +32,6 @@ object VoicePanel {
         inCall = value
         val act = activityRef?.get() ?: return
         if (!value) { Monitor.setOn(act, false); MusicPlayer.stop() }
-    }
-
-    fun toast(message: String) {
-        val act = activityRef?.get() ?: return
-        act.runOnUiThread { Toast.makeText(act, message, Toast.LENGTH_LONG).show() }
     }
 
     fun update(new: VoiceState) {
