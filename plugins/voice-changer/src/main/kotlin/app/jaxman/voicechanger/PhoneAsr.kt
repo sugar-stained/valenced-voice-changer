@@ -59,15 +59,22 @@ object PhoneAsr {
                 failure = "can't create (${it.javaClass.simpleName})"; done.countDown(); return@post
             }
             val pipe = ParcelFileDescriptor.createPipe()
+            // Our copy of the read end must stay open until the recognizer has the request,
+            // which is sent asynchronously. Close it only once we have an answer.
+            fun finish() {
+                runCatching { rec.destroy() }
+                runCatching { pipe[0].close() }
+                done.countDown()
+            }
             rec.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
                     text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                    rec.destroy(); done.countDown()
+                    finish()
                 }
                 override fun onError(error: Int) {
-                    // 7 = no match: nothing understood, not a real failure.
-                    if (error != SpeechRecognizer.ERROR_NO_MATCH) failure = "error $error"
-                    rec.destroy(); done.countDown()
+                    // No match = nothing understood, not a real failure.
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH) failure = errorName(error)
+                    finish()
                 }
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -84,11 +91,13 @@ object PhoneAsr {
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
+                if (way == 0) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             runCatching { rec.startListening(intent) }.onFailure {
-                failure = "can't start (${it.javaClass.simpleName})"; rec.destroy(); done.countDown(); return@post
+                failure = "can't start (${it.javaClass.simpleName})"; finish(); return@post
             }
-            pipe[0].close()
 
             // Feed the sentence, then a second of silence so it knows we're done.
             Thread {
@@ -102,7 +111,26 @@ object PhoneAsr {
         }
 
         if (!done.await(15, TimeUnit.SECONDS)) error("timed out")
+        Thread.sleep(150) // let the recognizer fully release before another attempt
         failure?.let { error(it) }
         return text
+    }
+
+    private fun errorName(code: Int) = when (code) {
+        1 -> "network timeout"
+        2 -> "network error"
+        3 -> "audio error"
+        4 -> "server error"
+        5 -> "client error"
+        6 -> "speech timeout"
+        8 -> "recognizer busy"
+        9 -> "no permission"
+        10 -> "too many requests"
+        11 -> "server disconnected"
+        12 -> "language not supported"
+        13 -> "language not downloaded"
+        14 -> "can't check language"
+        15 -> "can't watch downloads"
+        else -> "error $code"
     }
 }
