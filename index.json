@@ -5,10 +5,10 @@
   "plugins": {
     "jaxman.voicechanger": {
       "name": "Voice Changer",
-      "description": "Changes your mic in voice calls. Test build: native OpenSL mic hook with robot effect.",
+      "description": "Changes your mic in voice calls. Voice dial in calls: Off, Girl, Deep, Robot, Baby, Mommy, BAD.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.2.0"
+        "latest": "0.3.0"
       },
       "versions": {
         "0.1.0": {
@@ -67,6 +67,19 @@
           "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.2.0.zip",
           "sha256": "0f447c8e8f0fe8f0d76ed9a26d393c70136c2bc98873282fb4ce652262b35da1",
           "size": 32004,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.3.0": {
+          "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.3.0.zip",
+          "sha256": "0b68a00e169484bfdda754ab539f5e1795d0e6c42d8a569e812460a7a9827971",
+          "size": 37811,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
