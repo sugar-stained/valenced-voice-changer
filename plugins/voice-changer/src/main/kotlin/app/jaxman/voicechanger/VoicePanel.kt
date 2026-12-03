@@ -62,6 +62,7 @@ object VoicePanel {
     }
 
     val isInCall get() = inCall
+    const val PICK_SONG = 0x7C51
 
     fun attachedActivity(): Activity? = activityRef?.get()
 
@@ -73,7 +74,7 @@ object VoicePanel {
     fun setInCall(value: Boolean) {
         inCall = value
         val act = activityRef?.get() ?: return
-        if (!value) Monitor.setOn(act, false)
+        if (!value) { Monitor.setOn(act, false); MusicPlayer.stop() }
         act.runOnUiThread { if (value) showButton() else hideButton() }
     }
 
@@ -604,6 +605,72 @@ object VoicePanel {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
 
+        // ---- Play into call: a song from the phone, mixed into your mic.
+        val songTitle = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(act, 6f), 0, 0) }
+        val songRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(act, 8f), 0, 0) }
+        val pickBtn = pill("Pick a song", true) {
+            val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+            }
+            runCatching { act.startActivityForResult(i, PICK_SONG) }.onFailure { toast("Couldn't open the file picker") }
+        }
+        val pauseBtn = pill("Pause", false) { MusicPlayer.togglePause() }
+        val stopBtn = pill("Stop", false) { MusicPlayer.stop() }
+        songRow.addView(pickBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { rightMargin = dp(act, 6f) })
+        songRow.addView(pauseBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(act, 6f) })
+        songRow.addView(stopBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val musicVolume = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE) }
+        val musicBar = SeekBar(act).apply {
+            max = 100
+            progress = (MusicPlayer.volume * 100).roundToInt().coerceIn(0, 100)
+            progressTintList = ColorStateList.valueOf(BLURPLE)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3C43"))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                    musicVolume.text = "Music volume  $p%"
+                    if (fromUser) MusicPlayer.setVolume(p / 100f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {}
+            })
+        }
+        musicVolume.text = "Music volume  ${musicBar.progress}%"
+        fun fmtTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+        fun showMusic() {
+            val st = MusicPlayer.state
+            pauseBtn.text = if (st == MusicPlayer.State.Paused) "Resume" else "Pause"
+            val active = st != MusicPlayer.State.Idle
+            pauseBtn.alpha = if (active) 1f else 0.4f; pauseBtn.isEnabled = active
+            stopBtn.alpha = if (active) 1f else 0.4f; stopBtn.isEnabled = active
+            songTitle.text = when {
+                MusicPlayer.error != null -> MusicPlayer.error
+                active -> (if (st == MusicPlayer.State.Paused) "⏸ " else "♪ ") + MusicPlayer.title +
+                    (if (MusicPlayer.durationMs > 0) "  ${fmtTime(MusicPlayer.positionMs)} / ${fmtTime(MusicPlayer.durationMs)}" else "")
+                else -> "Everyone in the call hears it, mixed with your voice."
+            }
+            songTitle.setTextColor(if (MusicPlayer.error != null) Color.parseColor("#F23F43") else if (active) Color.WHITE else muted)
+        }
+        var lastUi = 0L
+        MusicPlayer.onChange = {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastUi > 250 || MusicPlayer.state == MusicPlayer.State.Idle) {
+                lastUi = now
+                songTitle.post { showMusic() }
+            }
+        }
+        showMusic()
+        val music = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(act, 14f), 0, 0)
+            addView(TextView(act).apply { text = "Play into call"; textSize = 13f; setTextColor(muted) })
+            addView(songTitle)
+            addView(songRow)
+            addView(musicVolume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(act, 10f) })
+            addView(musicBar)
+        }
+
         // Fine-tune: sliders and Add robot, folded away until you want them.
         val fine = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -635,6 +702,7 @@ object VoicePanel {
             addView(hear)
             addView(fineHeader)
             addView(fine)
+            addView(music)
             addView(myPresets)
             addView(buttons)
         }
@@ -653,7 +721,7 @@ object VoicePanel {
             setContentView(content)
             setCanceledOnTouchOutside(true)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setOnDismissListener { dialog = null }
+            setOnDismissListener { dialog = null; MusicPlayer.onChange = null }
         }
         dialog = d
         d.show()

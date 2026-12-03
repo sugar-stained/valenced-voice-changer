@@ -39,6 +39,24 @@ val voiceChanger = plugin {
             }
         })
 
+        // File picker results for "Play into call". dispatchActivityResult runs for every result,
+        // even if Discord's activity overrides onActivityResult without calling super.
+        hooks += XposedBridge.hookAllMethods(android.app.Activity::class.java, "dispatchActivityResult", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                val args = param.args
+                val code = args.firstOrNull { it is Int } as? Int ?: return
+                if (code != VoicePanel.PICK_SONG) return
+                val ints = args.filterIsInstance<Int>()
+                val result = ints.getOrNull(1) ?: return
+                val data = args.firstOrNull { it is android.content.Intent } as? android.content.Intent
+                val uri = data?.data
+                if (result == android.app.Activity.RESULT_OK && uri != null) {
+                    MusicPlayer.play(param.thisObject as android.app.Activity, uri)
+                }
+                param.result = null // handled; don't pass our request code to Discord
+            }
+        })
+
         // Voice messages outside calls.
         VoiceNotes.install(hooks)
 
@@ -54,6 +72,7 @@ val voiceChanger = plugin {
         hooks.forEach { runCatching { it.unhook() } }
         hooks.clear()
         Native.apply(VoiceSettings())
+        MusicPlayer.stop()
         VoicePanel.setInCall(false)
         log.i("Voice Changer unloaded")
     }

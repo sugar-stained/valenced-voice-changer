@@ -34,6 +34,10 @@ object Native {
     @JvmStatic external fun javaBuffers(): Long
     @JvmStatic external fun aiRate(): Int
     @JvmStatic external fun setMonitor(on: Boolean)
+    @JvmStatic external fun musicPush(samples: FloatArray, n: Int): Int
+    @JvmStatic external fun musicPending(): Int
+    @JvmStatic external fun musicClear()
+    @JvmStatic external fun musicVolume(volume: Float)
     @JvmStatic external fun readMonitor(out: FloatArray, maxBacklog: Int): Int
     @JvmStatic external fun readCapture(out: FloatArray): Int
     @JvmStatic external fun inject(samples: FloatArray, n: Int): Int

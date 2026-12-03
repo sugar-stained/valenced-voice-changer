@@ -146,11 +146,45 @@ static void monitor_push(Recorder *r, void *buf, SLuint32 size) {
     atomic_store(&g_monW, w);
 }
 
+// ---------------------------------------------------------------- Play into call: music mixed into the mic
+#define MUS_SIZE (1 << 18)
+static float g_mus[MUS_SIZE];
+static atomic_uint g_musW = 0, g_musR = 0;
+static atomic_int g_musVol = 600; // per mille
+
+static void music_mix(Recorder *r, void *buf, SLuint32 size) {
+    atomic_store(&g_aiRate, r->rate > 0 ? r->rate : 48000);
+    unsigned rd = atomic_load(&g_musR), w = atomic_load(&g_musW);
+    if (rd == w) return;
+    float vol = atomic_load(&g_musVol) / 1000.f;
+    int ch = r->channels > 0 ? r->channels : 1;
+    int isF = r->isFloat && r->bits == 32;
+    SLuint32 n = isF ? size / 4 : size / 2;
+    for (SLuint32 i = 0; i < n && rd != w; i += ch) {
+        float m = g_mus[rd & (MUS_SIZE - 1)] * vol;
+        rd++;
+        for (int c = 0; c < ch && i + c < n; c++) {
+            if (isF) {
+                float v = ((float *)buf)[i + c] + m;
+                ((float *)buf)[i + c] = v > 1.f ? 1.f : (v < -1.f ? -1.f : v);
+            } else {
+                float v = ((int16_t *)buf)[i + c] / 32768.f + m;
+                if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
+                ((int16_t *)buf)[i + c] = (int16_t)(v * 32767.f);
+            }
+        }
+    }
+    atomic_store(&g_musR, rd);
+}
+
 static void process_inner(Recorder *r, void *buf, SLuint32 size);
 
 static void process(Recorder *r, void *buf, SLuint32 size) {
     process_inner(r, buf, size);
-    if (buf && size) monitor_push(r, buf, size);
+    if (buf && size) {
+        music_mix(r, buf, size);
+        monitor_push(r, buf, size);
+    }
 }
 
 static void process_inner(Recorder *r, void *buf, SLuint32 size) {
@@ -585,4 +619,35 @@ JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_readMonitor(JNIEnv *e
     (*env)->ReleaseFloatArrayElements(env, out, p, 0);
     atomic_store(&g_monR, r + avail);
     return (jint)avail;
+}
+
+/** Queues music (mono, at aiRate) to be mixed into the call. Returns how many fit. */
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_musicPush(JNIEnv *env, jclass cls, jfloatArray in, jint n) {
+    (void)cls;
+    unsigned w = atomic_load(&g_musW), r = atomic_load(&g_musR);
+    unsigned space = MUS_SIZE - (w - r);
+    if ((unsigned)n > space) n = (jint)space;
+    if (n <= 0) return 0;
+    jfloat *p = (*env)->GetFloatArrayElements(env, in, NULL);
+    if (!p) return 0;
+    for (jint i = 0; i < n; i++) g_mus[(w + (unsigned)i) & (MUS_SIZE - 1)] = p[i];
+    (*env)->ReleaseFloatArrayElements(env, in, p, JNI_ABORT);
+    atomic_store(&g_musW, w + (unsigned)n);
+    return n;
+}
+
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_musicPending(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)(atomic_load(&g_musW) - atomic_load(&g_musR));
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_musicClear(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    atomic_store(&g_musR, atomic_load(&g_musW));
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_musicVolume(JNIEnv *env, jclass cls, jfloat vol) {
+    (void)env; (void)cls;
+    int v = (int)(vol * 1000.f);
+    atomic_store(&g_musVol, v < 0 ? 0 : (v > 2000 ? 2000 : v));
 }
