@@ -8,7 +8,7 @@
       "description": "Changes your mic in voice calls. Test build: robot effect and mic hook check.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.1.1"
+        "latest": "0.1.2"
       },
       "versions": {
         "0.1.0": {
@@ -28,6 +28,19 @@
           "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.1.1.zip",
           "sha256": "4e747b755daa34d2535942f82af4a2118f3868a0442bbf44962acf4e855aeee6",
           "size": 13069,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.1.2": {
+          "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.1.2.zip",
+          "sha256": "2d44fd09b1ca5a242971a4374c00b402d326a107d951a63f7b27b82159ecc3a0",
+          "size": 15164,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
