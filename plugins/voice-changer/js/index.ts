@@ -95,12 +95,11 @@ function restyle(result: any) {
 	if (!React.isValidElement(result)) return result
 	const props: any = result.props
 	const kids = React.Children.toArray(props.children)
-	const active = isActive()
 	const newKids = kids.map((kid: any, i) => {
 		// The last child holds the icon; swap its icon and keep its container and styling.
 		if (i !== kids.length - 1 || !React.isValidElement(kid)) return kid
 		const iconEl: any = React.Children.toArray((kid.props as any).children)[0]
-		const color = active ? BLURPLE : (iconEl?.props?.color ?? '#dcdcdf')
+		const color = iconEl?.props?.color ?? '#dcdcdf' // same color as the other call bar icons
 		return React.cloneElement(kid as any, {}, React.createElement(SpeakerIcon, { color }))
 	})
 	return React.cloneElement(

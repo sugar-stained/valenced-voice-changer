@@ -322,6 +322,224 @@ object VoicePanel {
     private fun subtitleFor(s: VoiceState): String =
         if (s.hasExtras) "+ " + s.extrasText() else "Turn the dial, or tap a name"
 
+    /** "Play into call" and "My presets", shown on the More page. [onChange] refreshes the open panels. */
+    @SuppressLint("SetTextI18n")
+    private fun buildExtras(act: Activity, onChange: () -> Unit): List<View> {
+        val muted = Color.parseColor("#9A9CA3")
+        lateinit var rebuildChipsRef: () -> Unit
+        fun changed() { onChange(); rebuildChipsRef() }
+        // ---- My presets: saved combos as chips. Tap to use, hold to delete.
+        val customs = CustomPresets.load(act)
+        val chipRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var rebuildChips: () -> Unit
+
+        fun chip(label: String, on: Boolean, dashed: Boolean = false) = TextView(act).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(dp(act, 12f), dp(act, 7f), dp(act, 12f), dp(act, 7f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(act, 16f).toFloat()
+                setColor(if (on) BLURPLE else Color.parseColor("#24262C"))
+                if (dashed) setStroke(dp(act, 1f), Color.parseColor("#4E5058"), dp(act, 4f).toFloat(), dp(act, 3f).toFloat())
+            }
+        }
+
+        fun saveCurrent() {
+            if (customs.size >= CustomPresets.MAX) {
+                toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
+                return
+            }
+            val input = android.widget.EditText(act).apply {
+                hint = "Name"
+                setSingleLine()
+                filters = arrayOf(android.text.InputFilter.LengthFilter(16))
+            }
+            val box = FrameLayout(act).apply {
+                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
+                addView(input)
+            }
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Save this voice")
+                .setView(box)
+                .setPositiveButton("Save") { _, _ ->
+                    val name = input.text.toString().trim().ifEmpty { "Preset ${customs.size + 1}" }
+                    customs.removeAll { it.name.equals(name, ignoreCase = true) }
+                    customs += CustomPreset(name, state)
+                    CustomPresets.save(act, customs)
+                    rebuildChips()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        fun importCode() {
+            val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() }.getOrNull() ?: ""
+            val input = android.widget.EditText(act).apply {
+                hint = "Paste a VC1. code"
+                setSingleLine()
+                if (ShareCode.decode(clip) != null) setText(clip.trim())
+            }
+            val box = FrameLayout(act).apply {
+                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
+                addView(input)
+            }
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Import a voice")
+                .setView(box)
+                .setPositiveButton("Import") { _, _ ->
+                    val p = ShareCode.decode(input.text.toString())
+                    when {
+                        p == null -> toast("That's not a voice code. It should start with VC1.")
+                        customs.size >= CustomPresets.MAX && customs.none { it.name.equals(p.name, true) } ->
+                            toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
+                        else -> {
+                            customs.removeAll { it.name.equals(p.name, ignoreCase = true) }
+                            customs += p
+                            CustomPresets.save(act, customs)
+                            update(p.state); changed()
+                            toast("Imported \"${p.name}\"")
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        rebuildChips = {
+            chipRow.removeAllViews()
+            val gap = dp(act, 8f)
+            customs.forEach { c ->
+                val v = chip(c.name, CustomPresets.same(c.state, state))
+                v.setOnClickListener { update(c.state); changed() }
+                v.setOnLongClickListener {
+                    android.app.AlertDialog.Builder(act)
+                        .setTitle(c.name)
+                        .setItems(arrayOf("Share code", "Delete")) { _, which ->
+                            if (which == 0) {
+                                val code = ShareCode.encode(c)
+                                val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Voice code", code))
+                                toast("Code copied. Paste it in chat so friends can import \"${c.name}\".")
+                            } else {
+                                customs.remove(c)
+                                CustomPresets.save(act, customs)
+                                rebuildChips()
+                            }
+                        }
+                        .show()
+                    true
+                }
+                chipRow.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
+            }
+            val add = chip("+ Save", false, dashed = true)
+            add.setOnClickListener { saveCurrent() }
+            chipRow.addView(add, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
+            val imp = chip("Import", false, dashed = true)
+            imp.setOnClickListener { importCode() }
+            chipRow.addView(imp)
+        }
+
+        val myPresets = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(act, 12f), 0, 0)
+            addView(TextView(act).apply {
+                text = "My presets"
+                textSize = 13f
+                setTextColor(muted)
+                setPadding(0, 0, 0, dp(act, 6f))
+            })
+            addView(android.widget.HorizontalScrollView(act).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+            })
+        }
+
+        fun pill(label: String, filled: Boolean, onClick: () -> Unit) = TextView(act).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(act, 9f), 0, dp(act, 9f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(act, 10f).toFloat()
+                setColor(if (filled) BLURPLE else Color.parseColor("#24262C"))
+            }
+            setOnClickListener { onClick() }
+        }
+        // One button: back to your normal voice with everything off.
+        // ---- Play into call: a song from the phone, mixed into your mic.
+        val songTitle = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(act, 6f), 0, 0) }
+        val songRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(act, 8f), 0, 0) }
+        val pickBtn = pill("Pick a song", true) {
+            val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+            }
+            runCatching { act.startActivityForResult(i, PICK_SONG) }.onFailure { toast("Couldn't open the file picker") }
+        }
+        val pauseBtn = pill("Pause", false) { MusicPlayer.togglePause() }
+        val stopBtn = pill("Stop", false) { MusicPlayer.stop() }
+        songRow.addView(pickBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { rightMargin = dp(act, 6f) })
+        songRow.addView(pauseBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(act, 6f) })
+        songRow.addView(stopBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val musicVolume = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE) }
+        val musicBar = SeekBar(act).apply {
+            max = 100
+            progress = (MusicPlayer.volume * 100).roundToInt().coerceIn(0, 100)
+            progressTintList = ColorStateList.valueOf(BLURPLE)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3C43"))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                    musicVolume.text = "Music volume  $p%"
+                    if (fromUser) MusicPlayer.setVolume(p / 100f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {}
+            })
+        }
+        musicVolume.text = "Music volume  ${musicBar.progress}%"
+        fun fmtTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+        fun showMusic() {
+            val st = MusicPlayer.state
+            pauseBtn.text = if (st == MusicPlayer.State.Paused) "Resume" else "Pause"
+            val active = st != MusicPlayer.State.Idle
+            pauseBtn.alpha = if (active) 1f else 0.4f; pauseBtn.isEnabled = active
+            stopBtn.alpha = if (active) 1f else 0.4f; stopBtn.isEnabled = active
+            songTitle.text = when {
+                MusicPlayer.error != null -> MusicPlayer.error
+                active -> (if (st == MusicPlayer.State.Paused) "⏸ " else "♪ ") + MusicPlayer.title +
+                    (if (MusicPlayer.durationMs > 0) "  ${fmtTime(MusicPlayer.positionMs)} / ${fmtTime(MusicPlayer.durationMs)}" else "")
+                else -> "Everyone in the call hears it, mixed with your voice."
+            }
+            songTitle.setTextColor(if (MusicPlayer.error != null) Color.parseColor("#F23F43") else if (active) Color.WHITE else muted)
+        }
+        var lastUi = 0L
+        MusicPlayer.onChange = {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastUi > 250 || MusicPlayer.state == MusicPlayer.State.Idle) {
+                lastUi = now
+                songTitle.post { showMusic() }
+            }
+        }
+        showMusic()
+        val music = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(act, 14f), 0, 0)
+            addView(TextView(act).apply { text = "Play into call"; textSize = 13f; setTextColor(muted) })
+            addView(songTitle)
+            addView(songRow)
+            addView(musicVolume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(act, 10f) })
+            addView(musicBar)
+        }
+
+        rebuildChipsRef = rebuildChips
+        rebuildChips()
+        return listOf(music, myPresets)
+    }
+
     /** The bigger dial with the extra voices. [onChange] refreshes the main sheet. */
     private fun openMoreDial(act: Activity, onChange: () -> Unit) {
         val muted = Color.parseColor("#9A9CA3")
@@ -331,19 +549,22 @@ object VoicePanel {
             text = titleFor(state)
         }
         val subtitle = TextView(act).apply {
-            text = "More voices"
+            text = "More voices, music and your presets"
             textSize = 13f; setTextColor(muted); gravity = Gravity.CENTER
             setPadding(0, dp(act, 3f), 0, dp(act, 6f))
         }
         lateinit var d: Dialog
-        val big = DialView(act, MORE_DIAL, state.preset, "Back", big = true,
-            onPick = { index ->
-                update(state.copy(preset = index))
-                title.text = titleFor(state)
-                onChange()
-            },
+        lateinit var big: DialView
+        val refreshAll = {
+            title.text = titleFor(state)
+            big.select(state.preset)
+            onChange()
+        }
+        big = DialView(act, MORE_DIAL, state.preset, "Back", big = true,
+            onPick = { index -> update(state.copy(preset = index)); refreshAll() },
             onCenter = { d.dismiss() },
         )
+        val extras = buildExtras(act) { refreshAll() }
         val column = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(act, 12f), dp(act, 20f), dp(act, 12f), dp(act, 16f))
@@ -354,12 +575,23 @@ object VoicePanel {
             addView(title)
             addView(subtitle)
             addView(big, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            extras.forEach { addView(it) }
         }
+        val scroll = ScrollView(act).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0E1015"))
+                cornerRadius = dp(act, 22f).toFloat()
+            }
+            addView(column)
+        }
+        column.background = null
+        column.setPadding(dp(act, 18f), dp(act, 20f), dp(act, 18f), dp(act, 18f))
         d = Dialog(act).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setContentView(column)
+            setContentView(scroll)
             setCanceledOnTouchOutside(true)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setOnDismissListener { MusicPlayer.onChange = null }
         }
         d.show()
         d.window?.setLayout(minOf((act.resources.displayMetrics.widthPixels * 0.95f).toInt(), dp(act, 420f)), ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -480,135 +712,6 @@ object VoicePanel {
             robot.isEnabled = !s.base.robot // the Robot preset already has it
         }
 
-        // ---- My presets: saved combos as chips. Tap to use, hold to delete.
-        val customs = CustomPresets.load(act)
-        val chipRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        lateinit var rebuildChips: () -> Unit
-
-        fun chip(label: String, on: Boolean, dashed: Boolean = false) = TextView(act).apply {
-            text = label
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(dp(act, 12f), dp(act, 7f), dp(act, 12f), dp(act, 7f))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(act, 16f).toFloat()
-                setColor(if (on) BLURPLE else Color.parseColor("#24262C"))
-                if (dashed) setStroke(dp(act, 1f), Color.parseColor("#4E5058"), dp(act, 4f).toFloat(), dp(act, 3f).toFloat())
-            }
-        }
-
-        fun saveCurrent() {
-            if (customs.size >= CustomPresets.MAX) {
-                toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
-                return
-            }
-            val input = android.widget.EditText(act).apply {
-                hint = "Name"
-                setSingleLine()
-                filters = arrayOf(android.text.InputFilter.LengthFilter(16))
-            }
-            val box = FrameLayout(act).apply {
-                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
-                addView(input)
-            }
-            android.app.AlertDialog.Builder(act)
-                .setTitle("Save this voice")
-                .setView(box)
-                .setPositiveButton("Save") { _, _ ->
-                    val name = input.text.toString().trim().ifEmpty { "Preset ${customs.size + 1}" }
-                    customs.removeAll { it.name.equals(name, ignoreCase = true) }
-                    customs += CustomPreset(name, state)
-                    CustomPresets.save(act, customs)
-                    rebuildChips()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        fun importCode() {
-            val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            val clip = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() }.getOrNull() ?: ""
-            val input = android.widget.EditText(act).apply {
-                hint = "Paste a VC1. code"
-                setSingleLine()
-                if (ShareCode.decode(clip) != null) setText(clip.trim())
-            }
-            val box = FrameLayout(act).apply {
-                setPadding(dp(act, 20f), dp(act, 8f), dp(act, 20f), 0)
-                addView(input)
-            }
-            android.app.AlertDialog.Builder(act)
-                .setTitle("Import a voice")
-                .setView(box)
-                .setPositiveButton("Import") { _, _ ->
-                    val p = ShareCode.decode(input.text.toString())
-                    when {
-                        p == null -> toast("That's not a voice code. It should start with VC1.")
-                        customs.size >= CustomPresets.MAX && customs.none { it.name.equals(p.name, true) } ->
-                            toast("You can save up to ${CustomPresets.MAX} presets. Hold one to delete it.")
-                        else -> {
-                            customs.removeAll { it.name.equals(p.name, ignoreCase = true) }
-                            customs += p
-                            CustomPresets.save(act, customs)
-                            update(p.state); refresh(state)
-                            toast("Imported \"${p.name}\"")
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        rebuildChips = {
-            chipRow.removeAllViews()
-            val gap = dp(act, 8f)
-            customs.forEach { c ->
-                val v = chip(c.name, CustomPresets.same(c.state, state))
-                v.setOnClickListener { update(c.state); refresh(state) }
-                v.setOnLongClickListener {
-                    android.app.AlertDialog.Builder(act)
-                        .setTitle(c.name)
-                        .setItems(arrayOf("Share code", "Delete")) { _, which ->
-                            if (which == 0) {
-                                val code = ShareCode.encode(c)
-                                val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Voice code", code))
-                                toast("Code copied. Paste it in chat so friends can import \"${c.name}\".")
-                            } else {
-                                customs.remove(c)
-                                CustomPresets.save(act, customs)
-                                rebuildChips()
-                            }
-                        }
-                        .show()
-                    true
-                }
-                chipRow.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
-            }
-            val add = chip("+ Save", false, dashed = true)
-            add.setOnClickListener { saveCurrent() }
-            chipRow.addView(add, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap })
-            val imp = chip("Import", false, dashed = true)
-            imp.setOnClickListener { importCode() }
-            chipRow.addView(imp)
-        }
-        controls += { _ -> rebuildChips() }
-
-        val myPresets = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(act, 12f), 0, 0)
-            addView(TextView(act).apply {
-                text = "My presets"
-                textSize = 13f
-                setTextColor(muted)
-                setPadding(0, 0, 0, dp(act, 6f))
-            })
-            addView(android.widget.HorizontalScrollView(act).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(chipRow)
-            })
-        }
-
         fun pill(label: String, filled: Boolean, onClick: () -> Unit) = TextView(act).apply {
             text = label
             textSize = 13f
@@ -627,72 +730,6 @@ object VoicePanel {
             setPadding(0, dp(act, 12f), 0, 0)
             addView(pill("Reset to normal voice", true) { update(VoiceState()); refresh(state) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-
-        // ---- Play into call: a song from the phone, mixed into your mic.
-        val songTitle = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(act, 6f), 0, 0) }
-        val songRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(act, 8f), 0, 0) }
-        val pickBtn = pill("Pick a song", true) {
-            val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                type = "audio/*"
-            }
-            runCatching { act.startActivityForResult(i, PICK_SONG) }.onFailure { toast("Couldn't open the file picker") }
-        }
-        val pauseBtn = pill("Pause", false) { MusicPlayer.togglePause() }
-        val stopBtn = pill("Stop", false) { MusicPlayer.stop() }
-        songRow.addView(pickBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { rightMargin = dp(act, 6f) })
-        songRow.addView(pauseBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(act, 6f) })
-        songRow.addView(stopBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val musicVolume = TextView(act).apply { textSize = 13f; setTextColor(Color.WHITE) }
-        val musicBar = SeekBar(act).apply {
-            max = 100
-            progress = (MusicPlayer.volume * 100).roundToInt().coerceIn(0, 100)
-            progressTintList = ColorStateList.valueOf(BLURPLE)
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3C43"))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    musicVolume.text = "Music volume  $p%"
-                    if (fromUser) MusicPlayer.setVolume(p / 100f)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar) {}
-                override fun onStopTrackingTouch(sb: SeekBar) {}
-            })
-        }
-        musicVolume.text = "Music volume  ${musicBar.progress}%"
-        fun fmtTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
-        fun showMusic() {
-            val st = MusicPlayer.state
-            pauseBtn.text = if (st == MusicPlayer.State.Paused) "Resume" else "Pause"
-            val active = st != MusicPlayer.State.Idle
-            pauseBtn.alpha = if (active) 1f else 0.4f; pauseBtn.isEnabled = active
-            stopBtn.alpha = if (active) 1f else 0.4f; stopBtn.isEnabled = active
-            songTitle.text = when {
-                MusicPlayer.error != null -> MusicPlayer.error
-                active -> (if (st == MusicPlayer.State.Paused) "⏸ " else "♪ ") + MusicPlayer.title +
-                    (if (MusicPlayer.durationMs > 0) "  ${fmtTime(MusicPlayer.positionMs)} / ${fmtTime(MusicPlayer.durationMs)}" else "")
-                else -> "Everyone in the call hears it, mixed with your voice."
-            }
-            songTitle.setTextColor(if (MusicPlayer.error != null) Color.parseColor("#F23F43") else if (active) Color.WHITE else muted)
-        }
-        var lastUi = 0L
-        MusicPlayer.onChange = {
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastUi > 250 || MusicPlayer.state == MusicPlayer.State.Idle) {
-                lastUi = now
-                songTitle.post { showMusic() }
-            }
-        }
-        showMusic()
-        val music = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(act, 14f), 0, 0)
-            addView(TextView(act).apply { text = "Play into call"; textSize = 13f; setTextColor(muted) })
-            addView(songTitle)
-            addView(songRow)
-            addView(musicVolume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(act, 10f) })
-            addView(musicBar)
         }
 
         // Fine-tune: sliders and Add robot, folded away until you want them.
@@ -726,8 +763,6 @@ object VoicePanel {
             addView(hear)
             addView(fineHeader)
             addView(fine)
-            addView(music)
-            addView(myPresets)
             addView(buttons)
         }
         val content = ScrollView(act).apply {
