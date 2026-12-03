@@ -5,10 +5,10 @@
   "plugins": {
     "jaxman.voicechanger": {
       "name": "Voice Changer",
-      "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby, Orange, Translate presets plus pitch, distortion and volume sliders.",
+      "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby, High pitched, Annoying presets plus pitch, distortion and volume sliders.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.6.0"
+        "latest": "0.6.1"
       },
       "versions": {
         "0.1.0": {
@@ -158,6 +158,19 @@
           "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.6.0.zip",
           "sha256": "44ae9bb4f86aa0893cd3ba84a09638037cd23690bee86be450247514fbfebad0",
           "size": 53406,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.6.1": {
+          "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.6.1.zip",
+          "sha256": "736dbe2974625d74c576a07e5a1e2ee701f6b4fc84933bbcdfe57103b07f1e03",
+          "size": 53801,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
