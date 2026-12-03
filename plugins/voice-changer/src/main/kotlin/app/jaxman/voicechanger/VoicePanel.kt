@@ -42,6 +42,7 @@ object VoicePanel {
     // Call bar tracking
     private var barRef: WeakReference<View>? = null
     private var lastSearch = 0L
+    @Volatile var jsReport: String = "No report from JS yet."
     var lastLabels: String = "not searched"
         private set
 
@@ -281,12 +282,23 @@ object VoicePanel {
     }
 
     private fun showDebug(act: Activity) {
+        val text = "CALL BAR REPORT (test build)\n" + jsReport + "\n\n" + Native.statusSafe() +
+            "\nCall bar: " + describe(currentBar())
+        val body = TextView(act).apply {
+            this.text = text
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(dp(act, 20f), dp(act, 10f), dp(act, 20f), 0)
+        }
         android.app.AlertDialog.Builder(act)
             .setTitle("Voice Changer debug")
-            .setMessage(Native.statusSafe() + "\nJava recorder buffers changed: " +
-                runCatching { Native.javaBuffers() }.getOrDefault(-1L) + "\n\nCall bar: " + describe(currentBar()) +
-                "\nLabels near bottom: " + lastLabels)
-            .setPositiveButton(android.R.string.ok, null)
+            .setView(ScrollView(act).apply { addView(body) })
+            .setPositiveButton("Copy") { _, _ ->
+                val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Voice Changer report", text))
+                toast("Report copied. Paste it to Claude.")
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 

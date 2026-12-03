@@ -60,6 +60,12 @@ val voiceChanger = plugin {
         // Voice messages outside calls.
         VoiceNotes.install(hooks)
 
+        // Test build: the JS side reports what Discord's call bar looks like at runtime.
+        registerNativeMethod("${manifest.id}.jsReport") { args ->
+            VoicePanel.jsReport = (args as? List<*>)?.firstOrNull()?.toString() ?: args.toString()
+            "ok"
+        }
+
         registerNativeMethod("${manifest.id}.status") { _ ->
             mapOf(
                 "native" to Native.statusSafe(),
