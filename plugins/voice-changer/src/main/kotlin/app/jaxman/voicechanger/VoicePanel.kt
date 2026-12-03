@@ -436,13 +436,12 @@ object VoicePanel {
             }
             setOnClickListener { onClick() }
         }
+        // One button: back to your normal voice with everything off.
         val buttons = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(act, 12f), 0, 0)
-            val clear = pill("Clear extras", false) { update(VoiceState(preset = state.preset)); refresh(state) }
-            val normal = pill("Set to normal", true) { update(VoiceState()); refresh(state) }
-            addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(act, 6f) })
-            addView(normal, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(act, 6f) })
+            addView(pill("Reset to normal voice", true) { update(VoiceState()); refresh(state) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
 
         val column = LinearLayout(act).apply {
