@@ -4,7 +4,7 @@
 	"name": "Voice Changer",
 	"description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby presets plus pitch, distortion and volume sliders.",
 	"author": "jaxman1306 (https://github.com/jaxman1306)",
-	"version": "0.4.1",
+	"version": "0.5.0",
 	"dependencies": {
 		"valenced.api": { "version": ">=1 <2" },
 		"discord": { "version": "*" }

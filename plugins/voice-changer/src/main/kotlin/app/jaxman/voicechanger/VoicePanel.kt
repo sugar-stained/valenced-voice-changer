@@ -42,12 +42,13 @@ object VoicePanel {
     private val BLURPLE = Color.parseColor("#5865F2")
     private val HANGUP = Regex("(?i)(disconnect|leave|hang ?up|end call|end the call)")
 
-    var settings = VoiceSettings()
+    var state = VoiceState()
         private set
+    val settings get() = state.toSettings()
 
     fun attach(activity: Activity) {
         activityRef = WeakReference(activity)
-        settings = VoiceSettings.load(activity)
+        state = VoiceState.load(activity)
         Native.apply(settings)
         if (inCall) activity.runOnUiThread { showButton() }
     }
@@ -58,11 +59,11 @@ object VoicePanel {
         act.runOnUiThread { if (value) showButton() else hideButton() }
     }
 
-    private fun update(new: VoiceSettings) {
-        settings = new
-        Native.apply(new)
+    private fun update(new: VoiceState) {
+        state = new
+        Native.apply(new.toSettings())
         activityRef?.get()?.let { new.save(it) }
-        button?.active = !new.isOff
+        button?.active = !new.toSettings().isOff
     }
 
     private fun dp(act: Activity, v: Float) = (v * act.resources.displayMetrics.density).toInt()
@@ -194,14 +195,11 @@ object VoicePanel {
 
     // ------------------------------------------------------------------ sheet
 
-    private fun titleFor(s: VoiceSettings): String {
-        val i = presetFor(s)
-        return when {
-            i == 0 -> "Off (your normal voice)"
-            i > 0 -> PRESETS[i].label
-            else -> "Custom"
-        }
-    }
+    private fun titleFor(s: VoiceState): String =
+        if (s.preset == 0) (if (s.hasExtras) "Normal voice" else "Off (your normal voice)") else s.base.label
+
+    private fun subtitleFor(s: VoiceState): String =
+        if (s.hasExtras) "+ " + s.extrasText() else "Turn the dial, or tap a name"
 
     @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
     fun openSheet(act: Activity) {
@@ -214,30 +212,30 @@ object VoicePanel {
             typeface = Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(act).apply {
-            text = "Turn the dial, or tap a name"
             textSize = 15f; setTextColor(muted); gravity = Gravity.CENTER
             setPadding(0, dp(act, 6f), 0, dp(act, 4f))
         }
 
         lateinit var dial: DialView
-        val controls = mutableListOf<(VoiceSettings) -> Unit>() // refreshers for the sliders
+        val controls = mutableListOf<(VoiceState) -> Unit>() // refreshers for the sliders
         var syncing = false
 
-        fun refresh(s: VoiceSettings) {
+        fun refresh(s: VoiceState) {
             syncing = true
             title.text = titleFor(s)
-            dial.select(presetFor(s))
+            subtitle.text = subtitleFor(s)
+            dial.select(s.preset)
             controls.forEach { it(s) }
             syncing = false
         }
 
-        dial = DialView(act, presetFor(settings)) { index ->
-            update(PRESETS[index].settings)
-            refresh(settings)
+        dial = DialView(act, state.preset) { index ->
+            update(state.copy(preset = index))
+            refresh(state)
         }
 
-        fun slider(name: String, max: Int, toProgress: (VoiceSettings) -> Int, fmt: (Int) -> String,
-                   apply: (VoiceSettings, Int) -> VoiceSettings): View {
+        fun slider(name: String, max: Int, toProgress: (VoiceState) -> Int, fmt: (Int) -> String,
+                   apply: (VoiceState, Int) -> VoiceState): View {
             val value = TextView(act).apply { textSize = 15f; setTextColor(Color.WHITE) }
             val label = TextView(act).apply { text = name; textSize = 15f; setTextColor(muted) }
             val head = LinearLayout(act).apply {
@@ -253,7 +251,7 @@ object VoicePanel {
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
                         value.text = fmt(p)
-                        if (fromUser && !syncing) { update(apply(settings, p)); refresh(settings) }
+                        if (fromUser && !syncing) { update(apply(state, p)); refresh(state) }
                     }
                     override fun onStartTrackingTouch(sb: SeekBar) {}
                     override fun onStopTrackingTouch(sb: SeekBar) {}
@@ -268,16 +266,16 @@ object VoicePanel {
             }
         }
 
-        val pitch = slider("Pitch", 48, { ((it.pitch + 12f) * 2f).roundToInt() },
+        val pitch = slider("Pitch tweak", 48, { ((it.pitchTweak + 12f) * 2f).roundToInt() },
             { p -> val st = p / 2f - 12f; if (st == 0f) "0" else (if (st > 0) "+" else "") + "%.1f".format(st) },
-            { s, p -> s.copy(pitch = p / 2f - 12f) })
+            { s, p -> s.copy(pitchTweak = p / 2f - 12f) })
         val distortion = slider("Distortion", 100, { (it.distortion * 100).roundToInt() }, { "$it%" },
             { s, p -> s.copy(distortion = p / 100f) })
         val volume = slider("Volume", 40, { (it.volume * 20).roundToInt() }, { "${it * 5}%" },
             { s, p -> s.copy(volume = p / 20f) })
 
         val robot = Switch(act).apply {
-            text = "Robot"
+            text = "Add robot"
             textSize = 15f
             setTextColor(muted)
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
@@ -287,16 +285,19 @@ object VoicePanel {
             )
             setPadding(0, dp(act, 14f), 0, 0)
             setOnCheckedChangeListener { _, checked ->
-                if (!syncing) { update(settings.copy(robot = checked)); refresh(settings) }
+                if (!syncing) { update(state.copy(robot = checked)); refresh(state) }
             }
         }
-        controls += { s -> robot.isChecked = s.robot }
+        controls += { s ->
+            robot.isChecked = s.robot || s.base.robot
+            robot.isEnabled = !s.base.robot // the Robot preset already has it
+        }
 
         val reset = TextView(act).apply {
-            text = "Reset to normal voice"
+            text = "Clear extras"
             textSize = 15f; setTextColor(BLURPLE); gravity = Gravity.CENTER
             setPadding(0, dp(act, 18f), 0, dp(act, 4f))
-            setOnClickListener { update(VoiceSettings()); refresh(settings) }
+            setOnClickListener { update(VoiceState(preset = state.preset)); refresh(state) }
         }
 
         val column = LinearLayout(act).apply {
@@ -319,7 +320,7 @@ object VoicePanel {
             addView(column)
         }
 
-        refresh(settings)
+        refresh(state)
 
         val d = Dialog(act).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)

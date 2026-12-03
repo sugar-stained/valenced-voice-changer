@@ -42,7 +42,7 @@ val voiceChanger = plugin {
         registerNativeMethod("${manifest.id}.status") { _ ->
             mapOf(
                 "native" to Native.statusSafe(),
-                "settings" to VoicePanel.settings.toString(),
+                "state" to VoicePanel.state.toString(),
             )
         }
     }
