@@ -44,6 +44,7 @@ private object State {
     @Volatile var toastedCreate = false
     @Volatile var toastedCall = false
     @Volatile var probes: String = "none"
+    @Volatile var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
     val webrtcCalls: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     var phase = 0.0
 }
@@ -64,6 +65,36 @@ private fun currentApp(): Context? = runCatching {
 private fun report(): String {
     val calls = State.webrtcCalls.toList().take(8).joinToString(",").ifEmpty { "none" }
     return "recorders ${State.created.get()}, starts ${State.starts.get()}, reads ${State.reads.get()}, webrtc: $calls"
+}
+
+/** Lists the audio-related native libraries loaded in Discord's process right now. */
+private fun audioLibs(): String {
+    val wanted = Regex("(?i)(aaudio|opensl|oboe|audio|discord|voice|media|webrtc|krisp|rtc)")
+    val libs = runCatching {
+        java.io.File("/proc/self/maps").readLines()
+            .mapNotNull { line -> line.substringAfterLast(' ', "").takeIf { it.endsWith(".so") } }
+            .map { it.substringAfterLast('/') }
+            .filter { wanted.containsMatchIn(it) }
+            .distinct()
+            .sorted()
+    }.getOrElse { listOf("error: $it") }
+    return libs.joinToString("\n").ifEmpty { "none" }
+}
+
+private fun showLibs() {
+    val text = "Java mic: " + report() + "\n\nAudio libraries loaded:\n" + audioLibs()
+    val act = State.activity?.get()
+    if (act == null || act.isFinishing) {
+        toast("VC 15s: " + text.take(300))
+        return
+    }
+    runCatching {
+        android.app.AlertDialog.Builder(act)
+            .setTitle("Voice Changer test 0.1.3")
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok) { d, _ -> d.dismiss() }
+            .show()
+    }.onFailure { toast("VC 15s: " + text.take(300)) }
 }
 
 private fun clamp(x: Float): Float = if (x > 1f) 1f else if (x < -1f) -1f else x
@@ -180,6 +211,7 @@ val voiceChanger = plugin {
 
         withAppActivity { activity ->
             State.context = activity.applicationContext
+            State.activity = java.lang.ref.WeakReference(activity)
             toast("Voice Changer ${manifest.version} loaded. Audio classes found: ${State.probes}")
         }
 
@@ -202,7 +234,7 @@ val voiceChanger = plugin {
                     State.toastedCall = true
                     val h = Handler(Looper.getMainLooper())
                     h.postDelayed({ toast("VC 4s: " + report()) }, 4000)
-                    h.postDelayed({ toast("VC 15s: " + report()) }, 15000)
+                    h.postDelayed({ showLibs() }, 15000)
                 }
             }
         })
@@ -241,6 +273,7 @@ val voiceChanger = plugin {
                 "created" to State.created.get().toString(),
                 "probes" to State.probes,
                 "report" to report(),
+                "libs" to audioLibs(),
                 "starts" to State.starts.get().toString(),
                 "reads" to State.reads.get().toString(),
                 "processed" to State.processed.get().toString(),
