@@ -89,9 +89,12 @@ class DialView(context: Context, initial: Int, private val onPick: (Int) -> Unit
             canvas.drawLine(px(stop.angle, r1), py(stop.angle, r1), px(stop.angle, r2), py(stop.angle, r2), if (on) tickOn else tick)
 
             val p = if (on) labelOn else label
+            // Two-word labels go on two lines so they don't run off the edge.
+            val lines = stop.label.split(' ')
+            val lineH = p.fontSpacing
             val tx = px(stop.angle, labelR)
-            val ty = py(stop.angle, labelR) - (p.descent() + p.ascent()) / 2
-            canvas.drawText(stop.label, tx, ty, p)
+            val top = py(stop.angle, labelR) - (p.descent() + p.ascent()) / 2 - lineH * (lines.size - 1) / 2
+            lines.forEachIndexed { n, line -> canvas.drawText(line, tx, top + n * lineH, p) }
         }
 
         if (selected < 0) return
