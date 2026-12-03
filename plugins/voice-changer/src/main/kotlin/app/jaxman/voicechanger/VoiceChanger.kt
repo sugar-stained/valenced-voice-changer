@@ -44,6 +44,7 @@ private object State {
     @Volatile var toastedCreate = false
     @Volatile var toastedCall = false
     @Volatile var probes: String = "none"
+    @Volatile var native: String = "not loaded"
     @Volatile var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
     val webrtcCalls: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     var phase = 0.0
@@ -82,7 +83,9 @@ private fun audioLibs(): String {
 }
 
 private fun showLibs() {
-    val text = "Java mic: " + report() + "\n\nAudio libraries loaded:\n" + audioLibs()
+    val nativeStatus = runCatching { Native.status() }.getOrElse { "unavailable (${State.native})" }
+    val text = "OpenSL hook: " + nativeStatus + "\n\nJava mic: " + report() +
+        "\n\nAudio libraries loaded:\n" + audioLibs()
     val act = State.activity?.get()
     if (act == null || act.isFinishing) {
         toast("VC 15s: " + text.take(300))
@@ -90,7 +93,7 @@ private fun showLibs() {
     }
     runCatching {
         android.app.AlertDialog.Builder(act)
-            .setTitle("Voice Changer test 0.1.3")
+            .setTitle("Voice Changer test 0.2.0")
             .setMessage(text)
             .setPositiveButton(android.R.string.ok) { d, _ -> d.dismiss() }
             .show()
@@ -185,6 +188,16 @@ val voiceChanger = plugin {
     start {
         log.i("Voice Changer ${manifest.version} loading in ${appInfo.packageName}")
 
+        // Native OpenSL ES hook (Discord records the mic in C++ through OpenSL).
+        State.native = runCatching {
+            val abi = if (android.os.Process.is64Bit()) "arm64-v8a" else "armeabi-v7a"
+            val lib = java.io.File(pluginDir, "assets/lib/$abi/libvoicechanger.so")
+            if (!lib.isFile) error("missing ${lib.path}")
+            Native.load(lib.absolutePath)
+            Native.install()
+        }.getOrElse { "load failed: $it" }
+        log.i("Voice Changer native: ${State.native}")
+
         // Which Java audio classes does this Discord build contain?
         val probes = listOf(
             "org.webrtc.audio.WebRtcAudioRecord",
@@ -212,7 +225,7 @@ val voiceChanger = plugin {
         withAppActivity { activity ->
             State.context = activity.applicationContext
             State.activity = java.lang.ref.WeakReference(activity)
-            toast("Voice Changer ${manifest.version} loaded. Audio classes found: ${State.probes}")
+            toast("Voice Changer ${manifest.version} loaded. Native hook: ${State.native}")
         }
 
         // Fires when any app code creates a mic recorder.
@@ -274,6 +287,7 @@ val voiceChanger = plugin {
                 "probes" to State.probes,
                 "report" to report(),
                 "libs" to audioLibs(),
+                "native" to (runCatching { Native.status() }.getOrElse { State.native }),
                 "starts" to State.starts.get().toString(),
                 "reads" to State.reads.get().toString(),
                 "processed" to State.processed.get().toString(),
