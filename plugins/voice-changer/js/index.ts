@@ -3,15 +3,14 @@
  *
  * Discord builds the bar from the `useControlsButtons` hook, which returns a list of button
  * descriptors ({ key, type, render, width, height, x, y }). We add one more, made from Discord's own
- * Soundboard button (same look and press animation) with the Waveform icon, and lay the row out
+ * Soundboard button (same look and press animation) with a person-speaking icon, and lay the row out
  * again so six buttons fit. Tapping it opens the voice panel.
  */
 
 import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { callNativeMethod, callNativeMethodSync } from '@valenced/modules/native'
 import { after, instead } from '@valenced/patcher'
-import { React } from '@valenced/react'
-import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
+import { React, ReactNative } from '@valenced/react'
 
 const HOOK_PATH = 'modules/voice_panel/native/controls/useControlsButtons.tsx'
 const SOUNDBOARD_PATH = 'modules/voice_panel/native/controls/buttons/VoicePanelSoundboardButton.tsx'
@@ -71,19 +70,38 @@ function addButton(list: any) {
 	return out
 }
 
+/**
+ * Person speaking: head and shoulders with three little lines coming from the mouth.
+ * Drawn from plain views at Discord's 24px icon size so it matches the other call bar icons.
+ */
+function SpeakerIcon({ color }: { color: string }) {
+	const View = ReactNative.View
+	const box = (style: object) => React.createElement(View, { style: { position: 'absolute', backgroundColor: color, ...style } })
+	const line = (top: number, deg: number) =>
+		box({ left: 15.5, top, width: 6.5, height: 2.2, borderRadius: 1.1, transform: [{ rotate: `${deg}deg` }] })
+	return React.createElement(
+		View,
+		{ style: { width: 24, height: 24 } },
+		box({ left: 3, top: 2.5, width: 10, height: 10, borderRadius: 5 }), // head
+		box({ left: 0.5, top: 14, width: 15, height: 9, borderTopLeftRadius: 7.5, borderTopRightRadius: 7.5, borderBottomLeftRadius: 2, borderBottomRightRadius: 2 }), // shoulders
+		line(3.5, -35), // three lines from the mouth
+		line(7.4, 0),
+		line(11.3, 35),
+	)
+}
+
 /** Turns a rendered Soundboard button into the voice button: our icon, label and action. */
 function restyle(result: any) {
 	if (!React.isValidElement(result)) return result
-	const Waveform = lookupGeneratedIconComponent('WaveformIcon', 'MicrophoneIcon') as any
 	const props: any = result.props
 	const kids = React.Children.toArray(props.children)
 	const active = isActive()
 	const newKids = kids.map((kid: any, i) => {
 		// The last child holds the icon; swap its icon and keep its container and styling.
-		if (i !== kids.length - 1 || !React.isValidElement(kid) || !Waveform) return kid
+		if (i !== kids.length - 1 || !React.isValidElement(kid)) return kid
 		const iconEl: any = React.Children.toArray((kid.props as any).children)[0]
 		const color = active ? BLURPLE : (iconEl?.props?.color ?? '#dcdcdf')
-		return React.cloneElement(kid as any, {}, React.createElement(Waveform, { color }))
+		return React.cloneElement(kid as any, {}, React.createElement(SpeakerIcon, { color }))
 	})
 	return React.cloneElement(
 		result as any,
