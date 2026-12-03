@@ -42,7 +42,19 @@ object VoicePanel {
     // Call bar tracking
     private var barRef: WeakReference<View>? = null
     private var lastSearch = 0L
-    @Volatile var jsReport: String = "No report from JS yet."
+    /** True once Discord's call bar has our real button; the floating one is then only a backup. */
+    @Volatile private var nativeButton = false
+
+    fun setNativeButton(on: Boolean) {
+        nativeButton = on
+        val act = activityRef?.get() ?: return
+        act.runOnUiThread { if (on) hideButton() else if (inCall) showButton() }
+    }
+
+    fun openFromJs() {
+        val act = activityRef?.get() ?: return
+        act.runOnUiThread { openSheet(act) }
+    }
     var lastLabels: String = "not searched"
         private set
 
@@ -93,7 +105,7 @@ object VoicePanel {
     @SuppressLint("ClickableViewAccessibility")
     private fun showButton() {
         val act = activityRef?.get() ?: return
-        if (act.isFinishing || button?.parent != null) return
+        if (act.isFinishing || button?.parent != null || nativeButton) return
         val root = act.window?.decorView as? ViewGroup ?: return
         val size = dp(act, 50f)
 
@@ -282,7 +294,7 @@ object VoicePanel {
     }
 
     private fun showDebug(act: Activity) {
-        val text = "CALL BAR REPORT (test build)\n" + jsReport + "\n\n" + Native.statusSafe() +
+        val text = "Real call bar button: " + (if (nativeButton) "yes" else "no") + "\n\n" + Native.statusSafe() +
             "\nCall bar: " + describe(currentBar())
         val body = TextView(act).apply {
             this.text = text
