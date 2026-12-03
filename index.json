@@ -8,7 +8,7 @@
       "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby presets plus pitch, distortion and volume sliders.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.4.0"
+        "latest": "0.4.1"
       },
       "versions": {
         "0.1.0": {
@@ -93,6 +93,19 @@
           "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.4.0.zip",
           "sha256": "c1f34dbc7104e30297d55b19768f9121916fb59ccc7e146b0b8f65f7de08ea77",
           "size": 45397,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.4.1": {
+          "url": "https://jaxman1306.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.4.1.zip",
+          "sha256": "dc6bc1df53989814ccd55206daa5d78184ad03339d33f703c36dda35940d2711",
+          "size": 45310,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
