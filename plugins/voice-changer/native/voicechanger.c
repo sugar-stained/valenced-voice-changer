@@ -91,6 +91,41 @@ static Recorder *find_by_queue(SLAndroidSimpleBufferQueueItf q) {
 
 // ---------------------------------------------------------------- effect
 
+// ---------------------------------------------------------------- AI voice: capture + replace
+// In AI mode the real mic is captured for Kotlin (speech -> text -> AI voice) and the call hears
+// only audio that Kotlin injects. Both rings are single-producer, single-consumer.
+
+#define CAP_SIZE (1 << 18)
+#define INJ_SIZE (1 << 20)
+static float g_cap[CAP_SIZE];
+static atomic_uint g_capW = 0, g_capR = 0;
+static float g_inj[INJ_SIZE];
+static atomic_uint g_injW = 0, g_injR = 0;
+static atomic_int g_aiRate = 48000;
+
+static void ai_process(Recorder *r, void *buf, SLuint32 size) {
+    int ch = r->channels > 0 ? r->channels : 1;
+    int isF = r->isFloat && r->bits == 32;
+    SLuint32 n = isF ? size / 4 : size / 2;
+    atomic_store(&g_aiRate, r->rate > 0 ? r->rate : 48000);
+    unsigned cw = atomic_load(&g_capW), ir = atomic_load(&g_injR), iw = atomic_load(&g_injW);
+    for (SLuint32 i = 0; i < n; i += ch) {
+        float x = isF ? ((float *)buf)[i] : ((int16_t *)buf)[i] / 32768.f;
+        g_cap[cw & (CAP_SIZE - 1)] = x;
+        cw++;
+        float y = 0.f;
+        if (ir != iw) { y = g_inj[ir & (INJ_SIZE - 1)]; ir++; }
+        for (int c = 0; c < ch && i + c < n; c++) {
+            if (isF) ((float *)buf)[i + c] = y;
+            else ((int16_t *)buf)[i + c] = (int16_t)(y * 32767.f);
+        }
+    }
+    atomic_store(&g_capW, cw);
+    // If Kotlin stopped reading, keep only the newest audio.
+    if (cw - atomic_load(&g_capR) > CAP_SIZE) atomic_store(&g_capR, cw - CAP_SIZE);
+    atomic_store(&g_injR, ir);
+}
+
 static void process(Recorder *r, void *buf, SLuint32 size) {
     if (buf == NULL || size == 0) return;
     int ver = atomic_load(&g_version);
@@ -101,6 +136,7 @@ static void process(Recorder *r, void *buf, SLuint32 size) {
         voice_configure(&r->voice, p, r->rate);
         r->version = ver;
     }
+    if (r->voice.p.flavor == FLAVOR_AI) { ai_process(r, buf, size); return; }
     if (!voice_active(&r->voice.p)) return;
     int ch = r->channels > 0 ? r->channels : 1;
 
@@ -344,7 +380,7 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
-    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_PRINCESS) ? flavor : 0;
+    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_AI) ? flavor : 0;
     p.formant = formant <= 0.01f ? 0.f : (formant < 0.5f ? 0.5f : (formant > 2.0f ? 2.0f : formant));
     p.breath = breath < 0 ? 0 : (breath > 1 ? 1 : breath);
     pthread_mutex_lock(&g_lock);
@@ -361,6 +397,7 @@ static int g_javaVersion = 0;
 static pthread_mutex_t g_javaLock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_long g_javaBuffers = 0;
 
+static int java_prepare(int rate);
 static int java_prepare(int rate) {
     int ver = atomic_load(&g_version);
     if (ver != g_javaVersion || !g_javaVoice.ready || g_javaVoice.rate != rate) {
@@ -370,6 +407,7 @@ static int java_prepare(int rate) {
         voice_configure(&g_javaVoice, p, rate);
         g_javaVersion = ver;
     }
+    if (g_javaVoice.p.flavor == FLAVOR_AI) return 0; // AI voice is for calls only
     return voice_active(&g_javaVoice.p);
 }
 
@@ -448,4 +486,52 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_processDirect(JNIEnv 
 JNIEXPORT jlong JNICALL Java_app_jaxman_voicechanger_Native_javaBuffers(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     return atomic_load(&g_javaBuffers);
+}
+
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_aiRate(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return atomic_load(&g_aiRate);
+}
+
+/** Copies captured mic samples (mono, at aiRate) into out; returns how many. */
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_readCapture(JNIEnv *env, jclass cls, jfloatArray out) {
+    (void)cls;
+    jsize max = (*env)->GetArrayLength(env, out);
+    unsigned r = atomic_load(&g_capR), w = atomic_load(&g_capW);
+    unsigned avail = w - r;
+    if (avail > CAP_SIZE) { r = w - CAP_SIZE; avail = CAP_SIZE; }
+    if ((jsize)avail > max) avail = (unsigned)max;
+    if (avail == 0) return 0;
+    jfloat *p = (*env)->GetFloatArrayElements(env, out, NULL);
+    if (!p) return 0;
+    for (unsigned i = 0; i < avail; i++) p[i] = g_cap[(r + i) & (CAP_SIZE - 1)];
+    (*env)->ReleaseFloatArrayElements(env, out, p, 0);
+    atomic_store(&g_capR, r + avail);
+    return (jint)avail;
+}
+
+/** Queues AI voice samples (mono, at aiRate) to be heard in the call. Returns how many fit. */
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_inject(JNIEnv *env, jclass cls, jfloatArray in, jint n) {
+    (void)cls;
+    unsigned w = atomic_load(&g_injW), r = atomic_load(&g_injR);
+    unsigned space = INJ_SIZE - (w - r);
+    if ((unsigned)n > space) n = (jint)space;
+    if (n <= 0) return 0;
+    jfloat *p = (*env)->GetFloatArrayElements(env, in, NULL);
+    if (!p) return 0;
+    for (jint i = 0; i < n; i++) g_inj[(w + (unsigned)i) & (INJ_SIZE - 1)] = p[i];
+    (*env)->ReleaseFloatArrayElements(env, in, p, JNI_ABORT);
+    atomic_store(&g_injW, w + (unsigned)n);
+    return n;
+}
+
+/** Samples still waiting to be played. */
+JNIEXPORT jint JNICALL Java_app_jaxman_voicechanger_Native_injectPending(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)(atomic_load(&g_injW) - atomic_load(&g_injR));
+}
+
+JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_injectClear(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    atomic_store(&g_injR, atomic_load(&g_injW));
 }

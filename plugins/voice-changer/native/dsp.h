@@ -19,6 +19,7 @@ typedef struct {
 #define FLAVOR_ORANGE 1
 #define FLAVOR_TRANSLATE 2
 #define FLAVOR_PRINCESS 3
+#define FLAVOR_AI 4
 #define HIST 2048
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)

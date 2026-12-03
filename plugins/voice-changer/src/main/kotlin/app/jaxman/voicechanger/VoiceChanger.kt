@@ -54,6 +54,7 @@ val voiceChanger = plugin {
         hooks.forEach { runCatching { it.unhook() } }
         hooks.clear()
         Native.apply(VoiceSettings())
+        VoicePanel.attachedActivity()?.let { AiVoice.setEnabled(it, false) }
         VoicePanel.setInCall(false)
         log.i("Voice Changer unloaded")
     }
