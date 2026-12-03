@@ -8,7 +8,7 @@
       "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby, High pitched, Annoying, Princess, AI Princess presets plus pitch, formant, distortion and volume sliders, and your own saved presets.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.9.1"
+        "latest": "0.9.2"
       },
       "versions": {
         "0.1.0": {
@@ -249,6 +249,19 @@
           "url": "https://sugar-stained.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.9.1.zip",
           "sha256": "2f805ca69ec123d6942b236e6d2ce107d7cc9d599500cb05070233c9cf9a536c",
           "size": 87385,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.9.2": {
+          "url": "https://sugar-stained.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.9.2.zip",
+          "sha256": "e22e7e61db5a26c527e8038b417bc51e5ebbab539786377ade6e253325c7e2f8",
+          "size": 88769,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
