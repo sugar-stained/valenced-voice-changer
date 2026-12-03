@@ -36,7 +36,6 @@ object VoicePanel {
     // Call bar tracking
     private var barRef: WeakReference<View>? = null
     private var lastSearch = 0L
-    private var floatTop = -1
     var lastLabels: String = "not searched"
         private set
 
@@ -82,24 +81,19 @@ object VoicePanel {
             elevation = dp(act, 6f).toFloat()
             contentDescription = "Voice changer"
         }
+        b.visibility = View.INVISIBLE
         root.addView(b, FrameLayout.LayoutParams(size, size, Gravity.START or Gravity.TOP))
         button = b
-        if (floatTop < 0) floatTop = (act.resources.displayMetrics.heightPixels * 0.42f).toInt()
 
         // Tap opens the sheet, long press shows debug info, drag moves it (only while floating).
         var downY = 0f
-        var startTop = 0
         var moved = false
-        b.setOnTouchListener { v, e ->
+        b.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = e.rawY; startTop = floatTop; moved = false }
+                MotionEvent.ACTION_DOWN -> { downY = e.rawY; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - downY
                     if (abs(dy) > dp(act, 6f)) moved = true
-                    if (moved && currentBar() == null) {
-                        floatTop = (startTop + dy).toInt().coerceIn(dp(act, 40f), root.height - size - dp(act, 40f))
-                        position(act, v)
-                    }
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
                     if (e.eventTime - e.downTime > 600) showDebug(act) else openSheet(act)
@@ -142,23 +136,19 @@ object VoicePanel {
             barRef = bar?.let { WeakReference(it) }
         }
         val root = b.parent as? View ?: return
-        val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
-        val round: Boolean
-        val x: Float
-        val y: Float
-        if (bar != null) {
-            val loc = IntArray(2).also { bar.getLocationOnScreen(it) }
-            x = (loc[0] - rootLoc[0]).toFloat()
-            y = (loc[1] - rootLoc[1] - b.height - dp(act, 26f)).toFloat()
-            round = false
-        } else {
-            x = dp(act, 14f).toFloat()
-            y = floatTop.toFloat()
-            round = true
+        // Only show the button while Discord's call controls bar is on screen.
+        if (bar == null) {
+            if (b.visibility != View.INVISIBLE) b.visibility = View.INVISIBLE
+            return
         }
+        if (b.visibility != View.VISIBLE) b.visibility = View.VISIBLE
+        val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
+        val loc = IntArray(2).also { bar.getLocationOnScreen(it) }
+        val x = (loc[0] - rootLoc[0]).toFloat()
+        val y = (loc[1] - rootLoc[1] - b.height - dp(act, 26f)).toFloat()
         if (b.translationX != x) b.translationX = x
         if (b.translationY != y) b.translationY = y
-        (b as? VoiceIcon)?.let { if (it.round != round) it.round = round }
+        (b as? VoiceIcon)?.let { if (it.round) it.round = false }
     }
 
     /** Finds the row holding Discord's hang-up button, by its accessibility label. */
@@ -173,13 +163,24 @@ object VoicePanel {
             if (!desc.isNullOrBlank() && v.isShown) {
                 val loc = IntArray(2).also { v.getLocationOnScreen(it) }
                 if (loc[1] > root.height / 2) labels += desc
-                if (HANGUP.containsMatchIn(desc) && loc[1] > bestY) { best = v; bestY = loc[1] }
+                if (HANGUP.containsMatchIn(desc) && loc[1] > bestY && isCallRow(v.parent as? ViewGroup, root.width)) {
+                    best = v; bestY = loc[1]
+                }
             }
             if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
         }
         walk(root, 0)
         lastLabels = labels.distinct().take(15).joinToString(" | ").ifEmpty { "none" }
         return best?.parent as? View
+    }
+
+    /** The call controls row is wide and holds several buttons (camera, mic, share, soundboard, hang up). */
+    private fun isCallRow(row: ViewGroup?, screenWidth: Int): Boolean {
+        if (row == null || !row.isShown) return false
+        if (row.width < screenWidth * 0.6f) return false
+        var visible = 0
+        for (i in 0 until row.childCount) if (row.getChildAt(i).isShown) visible++
+        return visible >= 3
     }
 
     private fun showDebug(act: Activity) {
