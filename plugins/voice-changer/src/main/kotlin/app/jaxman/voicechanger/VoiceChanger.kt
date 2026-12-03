@@ -44,6 +44,7 @@ private object State {
     @Volatile var toastedCreate = false
     @Volatile var toastedCall = false
     @Volatile var probes: String = "none"
+    val webrtcCalls: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     var phase = 0.0
 }
 
@@ -59,6 +60,11 @@ private fun toast(message: String) {
 private fun currentApp(): Context? = runCatching {
     Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Context
 }.getOrNull()
+
+private fun report(): String {
+    val calls = State.webrtcCalls.toList().take(8).joinToString(",").ifEmpty { "none" }
+    return "recorders ${State.created.get()}, starts ${State.starts.get()}, reads ${State.reads.get()}, webrtc: $calls"
+}
 
 private fun clamp(x: Float): Float = if (x > 1f) 1f else if (x < -1f) -1f else x
 
@@ -155,7 +161,21 @@ val voiceChanger = plugin {
             "co.discord.media_engine.Connection",
             "com.discord.media.engine.MediaEngine",
         ).associateWith { name -> runCatching { Class.forName(name, false, classLoader) }.isSuccess }
-        State.probes = probes.filterValues { it }.keys.joinToString { it.substringAfterLast('.') }.ifEmpty { "none" }
+        State.probes = probes.filterValues { it }.keys.joinToString { it.removePrefix("org.webrtc.") }.ifEmpty { "none" }
+
+        // Watch every method of the WebRTC recorder classes Discord ships.
+        probes.filterValues { it }.keys.filter { it.endsWith("WebRtcAudioRecord") }.forEach { name ->
+            val cls = Class.forName(name, false, classLoader)
+            val watcher = object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                    State.webrtcCalls.add(param.method.name)
+                }
+            }
+            cls.declaredMethods
+                .filter { !java.lang.reflect.Modifier.isAbstract(it.modifiers) && !java.lang.reflect.Modifier.isNative(it.modifiers) }
+                .forEach { m -> runCatching { hooks += XposedBridge.hookMethod(m, watcher) } }
+            cls.declaredConstructors.forEach { c -> runCatching { hooks += XposedBridge.hookMethod(c, watcher) } }
+        }
         log.i("Voice Changer class probes: $probes")
 
         withAppActivity { activity ->
@@ -180,9 +200,9 @@ val voiceChanger = plugin {
                 val mode = param.args.getOrNull(0) as? Int ?: return
                 if (mode == android.media.AudioManager.MODE_IN_COMMUNICATION && !State.toastedCall) {
                     State.toastedCall = true
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        toast("Voice Changer: call detected. Recorders: ${State.created.get()}, reads: ${State.reads.get()}")
-                    }, 4000)
+                    val h = Handler(Looper.getMainLooper())
+                    h.postDelayed({ toast("VC 4s: " + report()) }, 4000)
+                    h.postDelayed({ toast("VC 15s: " + report()) }, 15000)
                 }
             }
         })
@@ -220,6 +240,7 @@ val voiceChanger = plugin {
                 "hooks" to hooks.size.toString(),
                 "created" to State.created.get().toString(),
                 "probes" to State.probes,
+                "report" to report(),
                 "starts" to State.starts.get().toString(),
                 "reads" to State.reads.get().toString(),
                 "processed" to State.processed.get().toString(),
