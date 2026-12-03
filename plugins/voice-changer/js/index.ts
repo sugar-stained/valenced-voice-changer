@@ -9,6 +9,7 @@
 import { ActionSheetActionCreators, AlertActionCreators, ToastActionCreators } from '@valenced/discord/actions'
 import { Design } from '@valenced/discord/design'
 import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
+import { BottomSheet } from '@valenced/externals/gorhom'
 import { Clipboard } from '@valenced/externals/react-native-clipboard'
 import { callNativeMethod, callNativeMethodSync } from '@valenced/modules/native'
 import { after, instead } from '@valenced/patcher'
@@ -115,13 +116,23 @@ function SliderCard(props: {
 	)
 }
 
-const Sheet = (title: string, subtitle: string | undefined, ...children: any[]) =>
-	h(
+/**
+ * A Discord action sheet. Content goes in the bottom-sheet library's own scroll view so long lists
+ * (like all the voices) scroll instead of running off the screen.
+ */
+const Sheet = (title: string, subtitle: string | undefined, ...children: any[]) => {
+	const Scroll: any = (BottomSheet as any)?.BottomSheetScrollView ?? ReactNative.ScrollView
+	return h(
 		D.ActionSheet,
-		{ scrollable: true },
-		h(D.BottomSheetTitleHeader, { title, subtitle }),
-		h(D.Stack, { spacing: 16, style: { paddingBottom: 24 } }, ...children),
+		{ scrollable: true, startExpanded: true },
+		h(
+			Scroll,
+			{ contentContainerStyle: { paddingBottom: 48 }, showsVerticalScrollIndicator: false },
+			h(D.BottomSheetTitleHeader, { title, subtitle }),
+			h(D.Stack, { spacing: 16 }, ...children),
+		),
 	)
+}
 
 // ------------------------------------------------------------------ sheets
 
