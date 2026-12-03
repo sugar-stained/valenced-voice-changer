@@ -8,7 +8,7 @@
       "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby, High pitched, Annoying, Cave, Underwater, Walkie talkie, Demon, Alien, Glitch, Megaphone presets plus pitch, formant, distortion and volume sliders, your own shareable presets, hear yourself, and play songs into the call.",
       "author": "jaxman1306 (https://github.com/jaxman1306)",
       "channels": {
-        "latest": "0.12.1"
+        "latest": "0.12.2"
       },
       "versions": {
         "0.1.0": {
@@ -106,6 +106,19 @@
           "url": "https://sugar-stained.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.12.1.zip",
           "sha256": "69947a187c2cc13b239fa6237e0de953d255e220ff22094f4502d0d4dc2dce91",
           "size": 110311,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
+        "0.12.2": {
+          "url": "https://sugar-stained.github.io/valenced-voice-changer/pool/jaxman.voicechanger@0.12.2.zip",
+          "sha256": "7d9917ac91a8a844300bf4f21f1f8d84b457e0c72b1351ca339525a605fdd4bd",
+          "size": 110320,
           "dependencies": {
             "valenced.api": {
               "version": ">=1 <2"
