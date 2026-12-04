@@ -1,0 +1,29 @@
+# Scratch workflow for building the on-device AI voice: runs ai/lab.sh on a Linux machine with
+# internet, then pushes whatever it put in ai-out/ to the ai-out branch so it can be inspected.
+name: AI lab
+on:
+  push:
+    branches: [ai-build]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Run lab script
+        run: bash ai/lab.sh 2>&1 | tee lab.log
+        continue-on-error: true
+      - name: Publish results to ai-out branch
+        if: always()
+        run: |
+          mkdir -p ai-out && cp lab.log ai-out/ || true
+          cd ai-out
+          git init -q -b ai-out
+          git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
+          git add -A && git commit -qm "lab results ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ai-out
