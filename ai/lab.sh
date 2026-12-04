@@ -1,7 +1,7 @@
 #!/bin/bash
 set -x
 mkdir -p ai-out
-git clone --depth 1 https://github.com/KoeAI/LLVC llvc
+for r in ishine/LLVC 9exa/LLVC tripathiarpan20/LLVC; do git -c http.extraheader= clone --depth 1 https://github.com/$r llvc && echo "cloned $r" && break; done
 ls -la llvc llvc/experiments | tee ai-out/listing.txt
 cp llvc/LICENSE llvc/infer.py llvc/model.py llvc/cached_convnet.py llvc/download_models.py llvc/utils.py llvc/requirements.txt ai-out/ 2>/dev/null
 find llvc/experiments -name "*.json" | head -20 >> ai-out/listing.txt
