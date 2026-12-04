@@ -70,12 +70,8 @@ function useVc(): [VcState | null, () => void] {
 
 function toast(text: string) {
 	try {
-		;(ToastActionCreators as any).open({ key: 'voice-changer-toast', content: text })
-	} catch {
-		try {
-			;(ToastActionCreators as any).open('voice-changer-toast', { text })
-		} catch {}
-	}
+		;(ToastActionCreators as any).open('voice-changer-toast', { text })
+	} catch {}
 }
 
 const open = (component: any, key: string) =>
