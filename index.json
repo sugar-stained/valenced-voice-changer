@@ -3,29 +3,6 @@
   "name": "Jaxmans Voicechanger",
   "description": "Voice changer for Discord calls on Valenced.",
   "plugins": {
-    "jaxman.customhomeicon": {
-      "name": "Custom Home Icon",
-      "description": "Swap the Discord logo on the home button (the one that opens your DMs) for any image, animated GIFs included.",
-      "author": "jaxman1306 (https://github.com/sugar-stained)",
-      "channels": {
-        "latest": "0.1.0"
-      },
-      "versions": {
-        "0.1.0": {
-          "url": "https://sugar-stained.github.io/valenced-voice-changer/pool/jaxman.customhomeicon@0.1.0.zip",
-          "sha256": "344a15c5ad90b52e618b2de1d4aa8ed56dc78e3613de99fed309a4f3ea59b95a",
-          "size": 2245,
-          "dependencies": {
-            "valenced.api": {
-              "version": ">=1 <2"
-            },
-            "discord": {
-              "version": "*"
-            }
-          }
-        }
-      }
-    },
     "jaxman.voicechanger": {
       "name": "Voice Changer",
       "description": "Changes your mic in voice calls. Voice changer for calls: Off, Deep, Robot, Baby, High pitched, Annoying, Cave, Underwater, Walkie talkie, Demon, Alien, Glitch, Megaphone presets plus pitch, formant, distortion and volume sliders, your own shareable presets, hear yourself, and play songs into the call.",
