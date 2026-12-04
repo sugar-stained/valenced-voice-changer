@@ -7,6 +7,7 @@
 #include <string.h>
 #include "formant.h"
 #include "fx.h"
+#include "psola.h"
 
 #define PS_MAX 4096
 
@@ -26,7 +27,8 @@ typedef struct {
 #define FLAVOR_AI 4
 #define FLAVOR_MOMMY 12   // natural female voice (see voice_analyze)
 #define FLAVOR_LAST FLAVOR_MOMMY
-#define MOMMY_TARGET_HZ 215.0f // average speaking pitch the voice is moved to
+#define MOMMY_TARGET_HZ 255.0f // average speaking pitch the voice is moved to
+#define MOMMY_LIVELY 1.25f     // >1 widens your ups and downs, like a more expressive female voice
 #define HIST 2048
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)
@@ -119,6 +121,7 @@ typedef struct {
     Glitch glitch;
     Biquad breathHp;
     float breathEnv;
+    Psola psola;      // Mommy's pitch shifter (keeps the throat shape)
     unsigned int seed;
 } Chan;
 
@@ -135,6 +138,9 @@ typedef struct {
     int histPos;
     float detected;   // last detected pitch in Hz (0 = none)
     float avgLog;     // Mommy: long-run average of log2(pitch) of the real voice (0 = not yet known)
+    int avgCount;     // Mommy: how many pitch readings went into avgLog
+    float lastGood;   // Mommy: last accepted pitch in Hz
+    int unvoicedRun;  // Mommy: blocks in a row without a clear pitch
     Chan ch[2];
 } Voice;
 
@@ -153,11 +159,11 @@ static void voice_configure(Voice *v, Params p, int rate) {
             uw_setup(&v->ch[c].uw);
             wt_setup(&v->ch[c].wt);
             v->ch[c].seed = 12345u + (unsigned)c * 777u;
+            psola_reset(&v->ch[c].psola, rate);
         }
     }
     v->p = p;
-    if (p.flavor != FLAVOR_MOMMY) {
-        // Mommy resizes the grains to the voice; everything else uses a fixed 30 ms grain.
+    {
         float win = (float)(rate * 0.030);
         for (int c = 0; c < 2; c++) {
             Pitch *ps = &v->ch[c].pitch;
@@ -169,8 +175,8 @@ static void voice_configure(Voice *v, Params p, int rate) {
     v->target = 175.0f * powf(2.0f, p.pitch / 12.0f);
     if (p.flavor == FLAVOR_TRANSLATE) v->ratio = 1.0f; // set per block by the pitch detector
     if (p.flavor == FLAVOR_MOMMY) {
-        // Start from a typical +7 semitones until the detector has heard the real voice.
-        float base = v->avgLog > 0 ? MOMMY_TARGET_HZ / exp2f(v->avgLog) : 1.5f;
+        // Start from about +9 semitones until the detector has heard the real voice.
+        float base = v->avgLog > 0 ? MOMMY_TARGET_HZ / exp2f(v->avgLog) : 1.7f;
         if (base < 1.0f) base = 1.0f; else if (base > 2.0f) base = 2.0f;
         v->ratio = base * powf(2.0f, p.pitch / 12.0f);
     }
@@ -240,11 +246,12 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_peak(&t[2], r, 3200, 1.0, 2.5);
             bq_shelf(&t[3], r, 8000, 5.0, 1);
         } else if (p.flavor == FLAVOR_MOMMY) {
-            // Female tone: no chest boom, less boxy low mids, clear presence, a little air.
-            bq_highpass(&t[0], r, 165, 0.7);
-            bq_peak(&t[1], r, 330, 1.0, -3.0);
-            bq_peak(&t[2], r, 2900, 0.9, 2.5);
-            bq_shelf(&t[3], r, 9000, 3.0, 1);
+            // Soft, warm female tone (matched to the reference clip): no chest boom, a little less
+            // boxiness, gentle clarity, and a softened top end so it isn't harsh or tinny.
+            bq_highpass(&t[0], r, 150, 0.7);
+            bq_peak(&t[1], r, 320, 1.0, -1.5);
+            bq_peak(&t[2], r, 2000, 0.9, 2.0);
+            bq_shelf(&t[3], r, 6500, -3.0, 1);
         } else if (p.flavor == FLAVOR_TRANSLATE) {
             // Thin, clean "text to speech" tone.
             bq_highpass(&t[0], r, 180, 0.7);
@@ -261,7 +268,7 @@ static void voice_configure(Voice *v, Params p, int rate) {
     if (p.flavor == FLAVOR_ALIEN) { v->comp = 0.4f; v->gain = 1.3f; }
     if (p.flavor == FLAVOR_GLITCH) { v->comp = 0.3f; v->gain = 1.1f; }
     if (p.flavor == FLAVOR_MEGAPHONE) { v->comp = 0.6f; v->gain = 1.2f; }
-    if (p.flavor == FLAVOR_MOMMY) { v->comp = 0.4f; v->gain = 1.3f; }
+    if (p.flavor == FLAVOR_MOMMY) { v->comp = 0.5f; v->gain = 1.35f; } // even, close-up level
 }
 
 /** Whether this voice needs the pitch detector fed (voice_listen per sample, voice_analyze per buffer). */
@@ -292,40 +299,58 @@ static void voice_analyze(Voice *v) {
     float rate = (float)v->rate / DEC;
     int lo = (int)(rate / 500), hi = (int)(rate / 70);
     if (hi > N / 2) hi = N / 2;
-    if (energy / N < 1e-5f) return; // silence: keep the last ratio
+    if (energy / N < 1e-9f) { // silence: keep the last ratio
+        if (v->p.flavor == FLAVOR_MOMMY && ++v->unvoicedRun >= 4)
+            for (int c = 0; c < 2; c++) psola_set(&v->ch[c].psola, 0, 0, 1);
+        return;
+    }
     float best = 0; int bestLag = 0;
     for (int lag = lo; lag <= hi; lag++) {
         float sum = 0;
         for (int i = 0; i + lag < N; i++) sum += d[i] * d[i + lag];
         if (sum > best) { best = sum; bestLag = lag; }
     }
-    if (bestLag == 0 || best / energy < 0.45f) return; // not clearly voiced
-    float f0 = rate / bestLag;
+    // Mommy is less strict while you're mid-word, so voiced bits don't slip through at your real
+    // pitch (a deep fragment between high ones is what makes it sound alien).
+    float need = v->p.flavor == FLAVOR_MOMMY ? 0.3f : 0.45f;
+    if (bestLag == 0 || best / energy < need) { // not clearly voiced
+        if (v->p.flavor == FLAVOR_MOMMY) {
+            // Keep shifting with the last pitch through short unclear bits (soft vowels, word edges);
+            // only fall back to unshifted after about 80 ms without a clear pitch.
+            if (++v->unvoicedRun >= 4) for (int c = 0; c < 2; c++) psola_set(&v->ch[c].psola, 0, 0, 1);
+        }
+        return;
+    }
+    // Parabolic interpolation around the best lag for a sub-sample period (matters after the 4x decimation).
+    float lagF = (float)bestLag;
+    if (bestLag > lo && bestLag < hi) {
+        float a = 0, b = best, c = 0;
+        for (int i = 0; i + bestLag - 1 < N; i++) a += d[i] * d[i + bestLag - 1];
+        for (int i = 0; i + bestLag + 1 < N; i++) c += d[i] * d[i + bestLag + 1];
+        float den = a - 2 * b + c;
+        if (den < 0) lagF += 0.5f * (a - c) / den;
+    }
+    float f0 = rate / lagF;
     v->detected = f0;
     if (v->p.flavor == FLAVOR_MOMMY) {
-        // Learn the speaker's own average pitch (slowly), then shift so that average lands on a
-        // typical female pitch. Intonation is kept: every word moves by the same amount, unlike
-        // monotone. Grain size follows the voice's period so the shift doesn't warble.
+        // Learn the speaker's own average pitch (slowly), then map it so that average lands on a
+        // typical female pitch, with the ups and downs widened a little (MOMMY_LIVELY).
         float lg = log2f(f0);
-        v->avgLog = v->avgLog > 0 ? v->avgLog + (lg - v->avgLog) * 0.03f : lg;
-        float avgHz = exp2f(v->avgLog);
-        float want = MOMMY_TARGET_HZ / avgHz;
-        if (want < 1.0f) want = 1.0f; else if (want > 2.0f) want = 2.0f;
-        want *= powf(2.0f, v->p.pitch / 12.0f);
-        v->ratio += (want - v->ratio) * 0.1f;
-        // An even number of periods per grain, so both read heads (half a grain apart) land on
-        // whole periods of the voice: their crossfade then adds up instead of cancelling.
-        float period = (float)v->rate / avgHz;
-        int k = (int)(0.028f * avgHz / 2.0f + 0.5f) * 2;
-        if (k < 2) k = 2;
-        while (k > 2 && k * period > v->rate * 0.045f) k -= 2;
-        float grain = k * period;
-        if (grain > PS_MAX - 4) grain = PS_MAX - 4;
-        for (int c = 0; c < 2; c++) {
-            Pitch *ps = &v->ch[c].pitch;
-            ps->size += (grain - ps->size) * 0.2f;
-            if (ps->d >= ps->size) ps->d = fmodf(ps->d, ps->size);
-        }
+        // Ignore octave mistakes (a reading almost an octave away from your usual pitch):
+        // keep the last good settings for this block.
+        // Only once the average is settled, so one bad first reading can't lock it in.
+        if (v->avgCount >= 40 && fabsf(lg - v->avgLog) > 0.85f) return;
+        // ...and sudden octave jumps from the last reading.
+        if (v->avgCount && v->unvoicedRun < 3 && v->detected > 0 && fabsf(lg - log2f(v->lastGood)) > 0.75f) return;
+        v->lastGood = f0;
+        v->unvoicedRun = 0;
+        v->avgLog = v->avgCount ? v->avgLog + (lg - v->avgLog) * (v->avgCount < 40 ? 0.15f : 0.03f) : lg;
+        v->avgCount++;
+        float outLog = log2f(MOMMY_TARGET_HZ) + (lg - v->avgLog) * MOMMY_LIVELY + v->p.pitch / 12.0f;
+        float want = exp2f(outLog) / f0;
+        if (want < 0.9f) want = 0.9f; else if (want > 2.3f) want = 2.3f;
+        v->ratio += (want - v->ratio) * 0.35f;
+        for (int c = 0; c < 2; c++) psola_set(&v->ch[c].psola, 1, (float)v->rate / f0, v->ratio);
         return;
     }
     float want = v->target / f0;
@@ -346,10 +371,13 @@ static inline float voice_run(Voice *v, int c, float x) {
     Chan *ch = &v->ch[c & 1];
     float y = x;
 
-    if (fabsf(v->p.pitch) > 0.05f || voice_tracks_pitch(v)) y = ps_run(&ch->pitch, y, v->ratio);
+    int mommy = v->p.flavor == FLAVOR_MOMMY;
+    if (mommy) y = psola_run(&ch->psola, y);
+    else if (fabsf(v->p.pitch) > 0.05f || voice_tracks_pitch(v)) y = ps_run(&ch->pitch, y, v->ratio);
     if (v->p.formant > 0.01f) {
-        // The pitch shifter already scaled the resonances by `ratio`; correct to the target.
-        float warp = v->p.formant / v->ratio;
+        // The classic shifter scales the resonances by `ratio` too, so correct to the target.
+        // PSOLA keeps them, so Mommy's warp is the target itself.
+        float warp = mommy ? v->p.formant : v->p.formant / v->ratio;
         if (warp < 0.5f) warp = 0.5f; else if (warp > 2.0f) warp = 2.0f;
         y = fm_run(&ch->fm, y, warp);
     }

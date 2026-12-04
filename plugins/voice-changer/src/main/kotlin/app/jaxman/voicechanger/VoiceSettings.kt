@@ -41,8 +41,8 @@ val PRESETS = listOf(
     Preset("Alien", pitch = 3f, flavor = 9),                 // 10
     Preset("Glitch", flavor = 10),                           // 11
     Preset("Megaphone", flavor = 11),                        // 12
-    // Natural female voice: pitch follows your own voice to ~215 Hz, throat 17% smaller, female EQ.
-    Preset("Mommy", flavor = 12, formant = 1.17f, breath = 0.12f), // 13
+    // Natural female voice: pitch follows your own voice to ~255 Hz (PSOLA, keeps the throat shape), throat 17% smaller, female EQ.
+    Preset("Mommy", flavor = 12, formant = 1.17f, breath = 0.15f), // 13
 )
 
 /** The main dial: (index into PRESETS, angle). */
