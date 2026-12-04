@@ -441,6 +441,7 @@ function iosStatus(): string {
 function IosSheet() {
 	const [status, setStatus] = React.useState(iosStatus)
 	const [robot, setRobot] = React.useState(false)
+	const [mommy, setMommy] = React.useState(false)
 	React.useEffect(() => {
 		const t = setInterval(() => setStatus(iosStatus()), 1000)
 		return () => clearInterval(t)
@@ -468,6 +469,20 @@ function IosSheet() {
 						callNativeMethodSync('jaxman.voicechanger.iosRobot' as any, [on] as any)
 					} catch {}
 					setRobot(on)
+					setStatus(iosStatus())
+				},
+			}),
+			h(D.TableSwitchRow, {
+				label: 'Mommy voice test',
+				subLabel: 'The real Mommy voice from the Android version',
+				value: mommy,
+				onValueChange: (on: boolean) => {
+					// pitch, distortion, volume, robot, flavor, formant, breath (same as Android presets)
+					const args = on ? [0, 0, 1, false, 12, 1.17, 0.12] : [0, 0, 1, false, 0, 0, 0]
+					try {
+						callNativeMethodSync('jaxman.voicechanger.iosSetVoice' as any, args as any)
+					} catch {}
+					setMommy(on)
 					setStatus(iosStatus())
 				},
 			}),

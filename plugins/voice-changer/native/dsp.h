@@ -1,6 +1,9 @@
 // Voice effects for the Voice Changer plugin: pitch, robot, distortion, volume.
 #pragma once
 #include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #include <string.h>
 #include "formant.h"
 #include "fx.h"
@@ -12,7 +15,7 @@ typedef struct {
     float distortion; // 0..1
     float volume;     // 0..2
     int robot;        // 0/1
-    int flavor;       // 0 = none, 1 = Annoying Orange tone, 2 = monotone "Translate", 3 = princess
+    int flavor;       // see FLAVOR_* (1 Orange, 2 monotone, 5..11 in fx.h, 12 Mommy)
     float formant;    // final resonance scale vs your real voice (1.18 = smaller throat). 0 = follow pitch
     float breath;     // 0..1 airy breath layer
 } Params;
@@ -21,6 +24,9 @@ typedef struct {
 #define FLAVOR_TRANSLATE 2
 #define FLAVOR_PRINCESS 3
 #define FLAVOR_AI 4
+#define FLAVOR_MOMMY 12   // natural female voice (see voice_analyze)
+#define FLAVOR_LAST FLAVOR_MOMMY
+#define MOMMY_TARGET_HZ 215.0f // average speaking pitch the voice is moved to
 #define HIST 2048
 
 // ------------------------------------------------------------------ biquad (RBJ cookbook)
@@ -128,6 +134,7 @@ typedef struct {
     float hist[HIST]; // recent mono input for pitch detection
     int histPos;
     float detected;   // last detected pitch in Hz (0 = none)
+    float avgLog;     // Mommy: long-run average of log2(pitch) of the real voice (0 = not yet known)
     Chan ch[2];
 } Voice;
 
@@ -149,9 +156,24 @@ static void voice_configure(Voice *v, Params p, int rate) {
         }
     }
     v->p = p;
+    if (p.flavor != FLAVOR_MOMMY) {
+        // Mommy resizes the grains to the voice; everything else uses a fixed 30 ms grain.
+        float win = (float)(rate * 0.030);
+        for (int c = 0; c < 2; c++) {
+            Pitch *ps = &v->ch[c].pitch;
+            ps->size = win > PS_MAX - 4 ? PS_MAX - 4 : win;
+            if (ps->d >= ps->size) ps->d = fmodf(ps->d, ps->size);
+        }
+    }
     v->ratio = powf(2.0f, p.pitch / 12.0f);
     v->target = 175.0f * powf(2.0f, p.pitch / 12.0f);
     if (p.flavor == FLAVOR_TRANSLATE) v->ratio = 1.0f; // set per block by the pitch detector
+    if (p.flavor == FLAVOR_MOMMY) {
+        // Start from a typical +7 semitones until the detector has heard the real voice.
+        float base = v->avgLog > 0 ? MOMMY_TARGET_HZ / exp2f(v->avgLog) : 1.5f;
+        if (base < 1.0f) base = 1.0f; else if (base > 2.0f) base = 2.0f;
+        v->ratio = base * powf(2.0f, p.pitch / 12.0f);
+    }
     v->drive = 1.0f + p.distortion * 24.0f;
     float shift = fabsf(p.pitch);
     v->comp = shift > 0.25f ? 0.35f : 0.0f;
@@ -217,6 +239,12 @@ static void voice_configure(Voice *v, Params p, int rate) {
             bq_peak(&t[1], r, 700, 1.0, -2.0);
             bq_peak(&t[2], r, 3200, 1.0, 2.5);
             bq_shelf(&t[3], r, 8000, 5.0, 1);
+        } else if (p.flavor == FLAVOR_MOMMY) {
+            // Female tone: no chest boom, less boxy low mids, clear presence, a little air.
+            bq_highpass(&t[0], r, 165, 0.7);
+            bq_peak(&t[1], r, 330, 1.0, -3.0);
+            bq_peak(&t[2], r, 2900, 0.9, 2.5);
+            bq_shelf(&t[3], r, 9000, 3.0, 1);
         } else if (p.flavor == FLAVOR_TRANSLATE) {
             // Thin, clean "text to speech" tone.
             bq_highpass(&t[0], r, 180, 0.7);
@@ -233,6 +261,12 @@ static void voice_configure(Voice *v, Params p, int rate) {
     if (p.flavor == FLAVOR_ALIEN) { v->comp = 0.4f; v->gain = 1.3f; }
     if (p.flavor == FLAVOR_GLITCH) { v->comp = 0.3f; v->gain = 1.1f; }
     if (p.flavor == FLAVOR_MEGAPHONE) { v->comp = 0.6f; v->gain = 1.2f; }
+    if (p.flavor == FLAVOR_MOMMY) { v->comp = 0.4f; v->gain = 1.3f; }
+}
+
+/** Whether this voice needs the pitch detector fed (voice_listen per sample, voice_analyze per buffer). */
+static inline int voice_tracks_pitch(const Voice *v) {
+    return v->p.flavor == FLAVOR_TRANSLATE || v->p.flavor == FLAVOR_MOMMY;
 }
 
 static inline float soft_clip(float x) {
@@ -246,7 +280,7 @@ static inline float soft_clip(float x) {
  * one fixed note. Runs once per buffer. Uses autocorrelation on a 4x decimated copy.
  */
 static void voice_analyze(Voice *v) {
-    if (v->p.flavor != FLAVOR_TRANSLATE) return;
+    if (!voice_tracks_pitch(v)) return;
     enum { N = 512, DEC = 4 };
     static float d[N];
     float energy = 0;
@@ -268,6 +302,32 @@ static void voice_analyze(Voice *v) {
     if (bestLag == 0 || best / energy < 0.45f) return; // not clearly voiced
     float f0 = rate / bestLag;
     v->detected = f0;
+    if (v->p.flavor == FLAVOR_MOMMY) {
+        // Learn the speaker's own average pitch (slowly), then shift so that average lands on a
+        // typical female pitch. Intonation is kept: every word moves by the same amount, unlike
+        // monotone. Grain size follows the voice's period so the shift doesn't warble.
+        float lg = log2f(f0);
+        v->avgLog = v->avgLog > 0 ? v->avgLog + (lg - v->avgLog) * 0.03f : lg;
+        float avgHz = exp2f(v->avgLog);
+        float want = MOMMY_TARGET_HZ / avgHz;
+        if (want < 1.0f) want = 1.0f; else if (want > 2.0f) want = 2.0f;
+        want *= powf(2.0f, v->p.pitch / 12.0f);
+        v->ratio += (want - v->ratio) * 0.1f;
+        // An even number of periods per grain, so both read heads (half a grain apart) land on
+        // whole periods of the voice: their crossfade then adds up instead of cancelling.
+        float period = (float)v->rate / avgHz;
+        int k = (int)(0.028f * avgHz / 2.0f + 0.5f) * 2;
+        if (k < 2) k = 2;
+        while (k > 2 && k * period > v->rate * 0.045f) k -= 2;
+        float grain = k * period;
+        if (grain > PS_MAX - 4) grain = PS_MAX - 4;
+        for (int c = 0; c < 2; c++) {
+            Pitch *ps = &v->ch[c].pitch;
+            ps->size += (grain - ps->size) * 0.2f;
+            if (ps->d >= ps->size) ps->d = fmodf(ps->d, ps->size);
+        }
+        return;
+    }
     float want = v->target / f0;
     if (want < 0.5f) want = 0.5f; else if (want > 2.0f) want = 2.0f;
     v->ratio += (want - v->ratio) * 0.6f;
@@ -286,7 +346,7 @@ static inline float voice_run(Voice *v, int c, float x) {
     Chan *ch = &v->ch[c & 1];
     float y = x;
 
-    if (fabsf(v->p.pitch) > 0.05f || v->p.flavor == FLAVOR_TRANSLATE) y = ps_run(&ch->pitch, y, v->ratio);
+    if (fabsf(v->p.pitch) > 0.05f || voice_tracks_pitch(v)) y = ps_run(&ch->pitch, y, v->ratio);
     if (v->p.formant > 0.01f) {
         // The pitch shifter already scaled the resonances by `ratio`; correct to the target.
         float warp = v->p.formant / v->ratio;

@@ -201,7 +201,7 @@ static void process_inner(Recorder *r, void *buf, SLuint32 size) {
     if (!voice_active(&r->voice.p)) return;
     int ch = r->channels > 0 ? r->channels : 1;
 
-    if (r->voice.p.flavor == FLAVOR_TRANSLATE) {
+    if (voice_tracks_pitch(&r->voice)) {
         // Feed channel 0 to the pitch detector, then pick this buffer's shift ratio.
         if (r->isFloat && r->bits == 32) {
             float *s = (float *)buf;
@@ -441,7 +441,7 @@ JNIEXPORT void JNICALL Java_app_jaxman_voicechanger_Native_setParams(JNIEnv *env
     p.distortion = distortion < 0 ? 0 : (distortion > 1 ? 1 : distortion);
     p.volume = volume < 0 ? 0 : (volume > 2 ? 2 : volume);
     p.robot = robot ? 1 : 0;
-    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_MEGAPHONE) ? flavor : 0;
+    p.flavor = (flavor >= FLAVOR_ORANGE && flavor <= FLAVOR_LAST) ? flavor : 0;
     p.formant = formant <= 0.01f ? 0.f : (formant < 0.5f ? 0.5f : (formant > 2.0f ? 2.0f : formant));
     p.breath = breath < 0 ? 0 : (breath > 1 ? 1 : breath);
     pthread_mutex_lock(&g_lock);
@@ -474,7 +474,7 @@ static int java_prepare(int rate) {
 
 static void java_run_f(float *s, int n, int ch, int rate) {
     if (!java_prepare(rate)) return;
-    if (g_javaVoice.p.flavor == FLAVOR_TRANSLATE) {
+    if (voice_tracks_pitch(&g_javaVoice)) {
         for (int i = 0; i < n; i += ch) voice_listen(&g_javaVoice, s[i]);
         voice_analyze(&g_javaVoice);
     }
@@ -484,7 +484,7 @@ static void java_run_f(float *s, int n, int ch, int rate) {
 
 static void java_run_16(int16_t *s, int n, int ch, int rate) {
     if (!java_prepare(rate)) return;
-    if (g_javaVoice.p.flavor == FLAVOR_TRANSLATE) {
+    if (voice_tracks_pitch(&g_javaVoice)) {
         for (int i = 0; i < n; i += ch) voice_listen(&g_javaVoice, s[i] / 32768.f);
         voice_analyze(&g_javaVoice);
     }

@@ -3,7 +3,7 @@ name: iOS tweak
 on:
   push:
     branches: [main]
-    paths: ['ios-tweak/**', '.github/workflows/ios-tweak.yml']
+    paths: ['ios-tweak/**', 'plugins/voice-changer/native/*.h', '.github/workflows/ios-tweak.yml']
   workflow_dispatch:
 
 permissions:

@@ -41,10 +41,12 @@ val PRESETS = listOf(
     Preset("Alien", pitch = 3f, flavor = 9),                 // 10
     Preset("Glitch", flavor = 10),                           // 11
     Preset("Megaphone", flavor = 11),                        // 12
+    // Natural female voice: pitch follows your own voice to ~215 Hz, throat 17% smaller, female EQ.
+    Preset("Mommy", flavor = 12, formant = 1.17f, breath = 0.12f), // 13
 )
 
 /** The main dial: (index into PRESETS, angle). */
-val MAIN_DIAL = listOf(0 to 225f, 1 to 171f, 2 to 117f, 3 to 63f, 4 to 9f, 5 to -45f)
+val MAIN_DIAL = listOf(0 to 225f, 13 to 180f, 1 to 135f, 2 to 90f, 3 to 45f, 4 to 0f, 5 to -45f)
 
 /** The bigger "More" dial. */
 val MORE_DIAL = listOf(

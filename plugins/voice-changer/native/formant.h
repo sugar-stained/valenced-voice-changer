@@ -7,6 +7,9 @@
 // Latency is one frame (about 21 ms at 48 kHz).
 #pragma once
 #include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #include <string.h>
 
 #define FM_N 1024

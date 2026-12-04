@@ -13,7 +13,9 @@
 #import <dlfcn.h>
 #import <math.h>
 #import <stdatomic.h>
+#import <os/lock.h>
 #import "fishhook.h"
+#include "dsp.h" // the same voice code the Android plugin uses (plugins/voice-changer/native)
 
 static atomic_long g_renderAny = 0, g_renderMic = 0, g_inputCallbacks = 0, g_unitStarts = 0, g_engineStarts = 0;
 static atomic_long g_robotBuffers = 0;
@@ -21,6 +23,15 @@ static atomic_bool g_robot = false;
 static NSString *g_unitType = @"none";
 static NSString *g_micFormat = @"none";
 static double g_phase = 0;
+
+// Full voice engine (shared with Android). Settings arrive from JS through the bridge, the audio
+// thread picks them up by version number, like the Android hook does.
+static Voice g_voice;
+static Params g_params = {0, 0, 1, 0, 0, 0, 0};
+static atomic_int g_paramsVersion = 0;
+static int g_voiceVersion = -1;
+static atomic_long g_voiceBuffers = 0;
+static os_unfair_lock g_paramsLock = OS_UNFAIR_LOCK_INIT;
 
 static OSStatus (*orig_AudioUnitRender)(AudioUnit, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *);
 static OSStatus (*orig_AudioUnitSetProperty)(AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, const void *, UInt32);
@@ -89,6 +100,58 @@ static void robot(AudioUnit unit, AudioBufferList *list, UInt32 frames) {
     atomic_fetch_add(&g_robotBuffers, 1);
 }
 
+/** Runs the shared voice chain over a mic buffer (float32 or int16, interleaved or planar). */
+static void runVoice(AudioUnit unit, AudioBufferList *list) {
+    AudioStreamBasicDescription f = {0};
+    UInt32 size = sizeof(f);
+    if (AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &f, &size) != noErr) return;
+    int rate = f.mSampleRate > 0 ? (int)f.mSampleRate : 48000;
+    int ver = atomic_load(&g_paramsVersion);
+    if (ver != g_voiceVersion || !g_voice.ready || g_voice.rate != rate) {
+        os_unfair_lock_lock(&g_paramsLock);
+        Params p = g_params;
+        os_unfair_lock_unlock(&g_paramsLock);
+        voice_configure(&g_voice, p, rate);
+        g_voiceVersion = ver;
+    }
+    if (!voice_active(&g_voice.p)) return;
+    BOOL isFloat = (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0;
+    BOOL planar = (f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+    int track = voice_tracks_pitch(&g_voice);
+    for (UInt32 pass = 0; pass < (track ? 2u : 1u); pass++) {
+        // With pitch tracking: first feed channel 0 to the detector, then process.
+        int listen = track && pass == 0;
+        for (UInt32 b = 0; b < list->mNumberBuffers; b++) {
+            AudioBuffer *buf = &list->mBuffers[b];
+            if (!buf->mData) continue;
+            if (listen && b > 0) break;
+            UInt32 ch = buf->mNumberChannels ? buf->mNumberChannels : 1;
+            if (isFloat && f.mBitsPerChannel == 32) {
+                float *s = (float *)buf->mData;
+                UInt32 n = buf->mDataByteSize / 4;
+                for (UInt32 i = 0; i < n; i++) {
+                    int c = planar ? (int)b : (int)(i % ch);
+                    if (listen) { if (c == 0) voice_listen(&g_voice, s[i]); }
+                    else s[i] = voice_run(&g_voice, c, s[i]);
+                }
+            } else if (f.mBitsPerChannel == 16) {
+                int16_t *s = (int16_t *)buf->mData;
+                UInt32 n = buf->mDataByteSize / 2;
+                for (UInt32 i = 0; i < n; i++) {
+                    int c = planar ? (int)b : (int)(i % ch);
+                    if (listen) { if (c == 0) voice_listen(&g_voice, s[i] / 32768.f); }
+                    else {
+                        float v = voice_run(&g_voice, c, s[i] / 32768.f);
+                        s[i] = (int16_t)(v * 32767.f);
+                    }
+                }
+            }
+        }
+        if (listen) voice_analyze(&g_voice);
+    }
+    atomic_fetch_add(&g_voiceBuffers, 1);
+}
+
 static OSStatus hook_AudioUnitRender(AudioUnit unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
                                      UInt32 bus, UInt32 frames, AudioBufferList *list) {
     OSStatus r = orig_AudioUnitRender(unit, flags, ts, bus, frames, list);
@@ -100,6 +163,7 @@ static OSStatus hook_AudioUnitRender(AudioUnit unit, AudioUnitRenderActionFlags 
             describeFormat(unit);
         }
         if (atomic_load(&g_robot)) robot(unit, list, frames);
+        else runVoice(unit, list);
     }
     return r;
 }
@@ -128,10 +192,10 @@ static BOOL hook_engineStart(id self, SEL _cmd, NSError **err) {
 static NSString *status(void) {
     return [NSString stringWithFormat:
         @"tweak loaded\nmic renders: %ld (all renders %ld)\ninput callbacks set: %ld\naudio unit starts: %ld\n"
-        @"AVAudioEngine starts: %ld\nunit type: %@\nmic format: %@\nrobot test: %@ (%ld buffers changed)",
+        @"AVAudioEngine starts: %ld\nunit type: %@\nmic format: %@\nrobot test: %@ (%ld buffers changed)\nvoice: flavor %d (%ld buffers changed)",
         atomic_load(&g_renderMic), atomic_load(&g_renderAny), atomic_load(&g_inputCallbacks), atomic_load(&g_unitStarts),
         atomic_load(&g_engineStarts), g_unitType, g_micFormat, atomic_load(&g_robot) ? @"on" : @"off",
-        atomic_load(&g_robotBuffers)];
+        atomic_load(&g_robotBuffers), g_params.flavor, atomic_load(&g_voiceBuffers)];
 }
 
 // ---- Valenced bridge: add our methods to Valenced's handler list so the plugin's TS can call them.
@@ -153,6 +217,21 @@ static void registerBridge(int attempt) {
     NSMutableDictionary *handlers = fn();
     handlers[@"jaxman.voicechanger.iosStatus"] = ^NSDictionary *(NSArray *args) {
         return @{@"result": status()};
+    };
+    // Same 7 settings as Android's setParams: pitch, distortion, volume, robot, flavor, formant, breath.
+    handlers[@"jaxman.voicechanger.iosSetVoice"] = ^NSDictionary *(NSArray *args) {
+        Params p = {0, 0, 1, 0, 0, 0, 0};
+        if (args.count >= 7) {
+            p.pitch = [args[0] floatValue]; p.distortion = [args[1] floatValue]; p.volume = [args[2] floatValue];
+            p.robot = [args[3] boolValue]; p.flavor = [args[4] intValue]; p.formant = [args[5] floatValue];
+            p.breath = [args[6] floatValue];
+            if (p.flavor < 0 || p.flavor > FLAVOR_LAST || p.flavor == FLAVOR_AI) p.flavor = 0;
+        }
+        os_unfair_lock_lock(&g_paramsLock);
+        g_params = p;
+        os_unfair_lock_unlock(&g_paramsLock);
+        atomic_fetch_add(&g_paramsVersion, 1);
+        return @{@"result": @(voice_active(&p))};
     };
     handlers[@"jaxman.voicechanger.iosRobot"] = ^NSDictionary *(NSArray *args) {
         atomic_store(&g_robot, [args.firstObject boolValue]);

@@ -6,7 +6,7 @@ rm -rf build && mkdir -p build
 [ -d fishhook ] || git clone --depth 1 https://github.com/facebook/fishhook.git fishhook
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
-  -dynamiclib -fobjc-arc -O2 -Wall -Ifishhook \
+  -dynamiclib -fobjc-arc -O2 -Wall -Wno-unused-function -Ifishhook -I../plugins/voice-changer/native \
   -framework Foundation -framework AudioToolbox -framework AVFAudio \
   -install_name @rpath/VoiceChanger.dylib \
   -o build/VoiceChanger.dylib Tweak.m fishhook/fishhook.c
