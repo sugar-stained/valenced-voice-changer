@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds VoiceChanger.dylib and a rootless .deb. Runs on macOS with Xcode (GitHub Actions macos runner).
+# Builds VoiceChanger.dylib (with the shared voice engine) and a rootless .deb. Runs on macOS with Xcode (GitHub Actions macos runner).
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf build && mkdir -p build
